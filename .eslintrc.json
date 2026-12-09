@@ -1,0 +1,19 @@
+{
+  "plugins": ["@typescript-eslint", "typescript-sort-keys"],
+  "extends": [
+    "eslint:recommended",
+    "plugin:@typescript-eslint/recommended",
+    "plugin:@typescript-eslint/stylistic",
+    "plugin:prettier/recommended",
+    "prettier"
+  ],
+  "parser": "@typescript-eslint/parser",
+  "rules": {
+    "typescript-sort-keys/interface": "warn",
+    "typescript-sort-keys/string-enum": "warn",
+    "@typescript-eslint/no-unused-vars": "warn"
+  }
+}
+
+
+// https://www.npmjs.com/package/eslint-plugin-import
