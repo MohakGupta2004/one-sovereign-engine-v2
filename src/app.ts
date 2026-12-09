@@ -1,38 +1,44 @@
 import compression from 'compression';
-import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import morgan from 'morgan';
+import { randomUUID } from 'node:crypto';
+import { pinoHttp } from 'pino-http';
 
-import * as middlewares from './middleware';
-import router from './router';
+import type { Container } from './container';
+import { errorHandler, notFound } from './middleware/error-handler';
+import { authRoutes } from './modules/auth/auth.routes';
 
-const app = express();
+export function createApp(container: Container) {
+  const app = express();
 
-app.use(morgan('dev'));
-app.use(helmet());
-app.use(
-  cors({
-    origin: '*', // NOTE Adjust to your needs
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    credentials: true,
-  }),
-);
-app.use(compression());
-app.use(cookieParser());
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
+  app.use(
+    pinoHttp({
+      logger: container.logger,
+      genReqId: (req, res) => {
+        const id = randomUUID();
+        res.setHeader('X-Request-Id', id);
+        return id;
+      },
+      // Only method, path and status: never headers (tokens, cookies) or bodies.
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, url: req.url }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
+    }),
+  );
+  app.use(helmet());
+  app.use(cors({ origin: container.config.CORS_ORIGIN, credentials: true }));
+  app.use(compression() as unknown as express.RequestHandler);
+  app.use(express.json());
 
-app.get('/', (req: express.Request, res: express.Response) => {
-  res.json({
-    message: '🦄🌈✨👋🌎🌍🌏✨🌈🦄',
+  app.get('/api/v1/health', (req, res) => {
+    res.json({ status: 'ok' });
   });
-});
+  app.use('/api/v1/auth', authRoutes(container.authController, container.authMiddleware));
 
-app.use('/api/v1', router());
+  app.use(notFound);
+  app.use(errorHandler);
 
-app.use(middlewares.notFound);
-app.use(middlewares.errorHandler);
-
-export default app;
+  return app;
+}

@@ -177,3 +177,6 @@ dist
 .directory
 .vscode/
 bun.lockb
+
+# Prisma generated client
+src/generated/

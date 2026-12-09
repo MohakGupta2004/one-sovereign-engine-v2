@@ -1,8 +1,24 @@
-import 'dotenv/config';
+import { createApp } from './app';
+import { loadConfig } from './config';
+import { createContainer } from './container';
 
-import app from './app';
+// Bun loads .env into process.env on its own.
+const config = loadConfig(process.env);
+const container = createContainer(config);
+const app = createApp(container);
+const logger = container.logger;
 
-const port = process.env.PORT || 5000;
-app.listen(port, () => {
-  console.log(`Listening: http://localhost:${port}`);
+const server = app.listen(config.PORT, () => {
+  logger.info({ port: config.PORT }, 'server started');
 });
+
+// Finish in-flight requests, then close the database pool.
+function shutdown(signal: string) {
+  logger.info({ signal }, 'shutting down');
+  server.close(async () => {
+    await container.prisma.$disconnect();
+    process.exit(0);
+  });
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
