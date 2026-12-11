@@ -26,14 +26,43 @@ model Case {
 model Application {
   applicationId String   @id @default(uuid(7)) @map("application_id") @db.Uuid
   name          String
-  netWorth      Decimal? @map("net_worth") @db.Decimal(14, 2)
   creditScore   Int?     @map("credit_score")
   annualIncome  Decimal? @map("annual_income") @db.Decimal(14, 2)
   caseId        String   @map("case_id") @db.Uuid
 
-  case Case @relation(fields: [caseId], references: [caseId])
+  case                Case               @relation(fields: [caseId], references: [caseId])
+  financialRecord     FinancialRecord?
+  secondaryApplicants ApplicantMapping[] @relation("PrimaryApplicant")
+  primaryApplicants   ApplicantMapping[] @relation("SecondaryApplicant")
 
   @@map("application")
+}
+
+enum NetWorthType {
+  INDIVIDUAL
+  COMBINED
+}
+
+model FinancialRecord {
+  financialRecordId String       @id @default(uuid(7)) @map("financial_record_id") @db.Uuid
+  netWorthType      NetWorthType @default(INDIVIDUAL) @map("net_worth_type")
+  netWorth          Decimal?     @map("net_worth") @db.Decimal(14, 2)
+  applicationId     String       @unique @map("application_id") @db.Uuid
+
+  application Application @relation(fields: [applicationId], references: [applicationId], onDelete: Cascade)
+
+  @@map("financial_record")
+}
+
+model ApplicantMapping {
+  primaryApplicantId   String @map("primary_applicant_id") @db.Uuid
+  secondaryApplicantId String @map("secondary_applicant_id") @db.Uuid
+
+  primaryApplicant   Application @relation("PrimaryApplicant", fields: [primaryApplicantId], references: [applicationId], onDelete: Cascade)
+  secondaryApplicant Application @relation("SecondaryApplicant", fields: [secondaryApplicantId], references: [applicationId], onDelete: Cascade)
+
+  @@id([primaryApplicantId, secondaryApplicantId])
+  @@map("applicant_mapping")
 }
 
 model Property {

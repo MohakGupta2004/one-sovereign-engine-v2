@@ -11,11 +11,22 @@ import {
   type ExtractRepository,
   PrismaExtractRepository,
 } from './modules/extract/extract.repository';
-import { ApplicationExtractor } from './modules/extract/extractors';
+import {
+  ApplicationExtractor,
+  CreditScoreExtractor,
+  PnwExtractor,
+} from './modules/extract/extractors';
+import { FinancialRecordController } from './modules/extract/financial-record.controller';
+import {
+  type FinancialRecordRepository,
+  PrismaFinancialRecordRepository,
+} from './modules/extract/financial-record.repository';
+import { FinancialRecordService } from './modules/extract/financial-record.service';
 
 // Tests pass in-memory repositories and fake AI clients here instead of the real ones.
 export type Overrides = {
   extract?: ExtractRepository;
+  financialRecord?: FinancialRecordRepository;
   ai?: AiClient;
 };
 
@@ -36,14 +47,26 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   let extractRepository: ExtractRepository = new PrismaExtractRepository(prisma);
   if (overrides.extract) extractRepository = overrides.extract;
 
+  let financialRecordRepository: FinancialRecordRepository = new PrismaFinancialRecordRepository(
+    prisma,
+  );
+  if (overrides.financialRecord) financialRecordRepository = overrides.financialRecord;
+
   const caseService = new CaseService(extractRepository);
   const applicationService = new ApplicationService(extractRepository);
+  const financialRecordService = new FinancialRecordService(
+    financialRecordRepository,
+    extractRepository,
+  );
 
   const caseController = new CaseController(caseService);
   const applicationController = new ApplicationController(applicationService);
+  const financialRecordController = new FinancialRecordController(financialRecordService);
 
   const extractControllers = [
     new ExtractController(new ApplicationExtractor(ai, extractRepository)),
+    new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
+    new ExtractController(new CreditScoreExtractor(ai, extractRepository)),
   ];
 
   return {
@@ -53,6 +76,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     ai,
     caseController,
     applicationController,
+    financialRecordController,
     extractControllers,
   };
 }
