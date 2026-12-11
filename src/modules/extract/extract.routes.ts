@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import multer from 'multer';
 
+import type { ApplicationController } from './application.controller';
+import type { CaseController } from './case.controller';
 import type { ExtractController } from './extract.controller';
 
 const MAX_FILES = 20;
@@ -11,24 +13,28 @@ const upload = multer({
   limits: { files: MAX_FILES, fileSize: MAX_FILE_SIZE },
 });
 
-export function extractRoutes(controller: ExtractController) {
+export function extractRoutes(
+  caseController: CaseController,
+  applicationController: ApplicationController,
+  extractControllers: ExtractController<unknown>[],
+) {
   const router = Router();
 
-  router.post('/cases', controller.createCase);
-  router.get('/cases', controller.listCases);
-  router.get('/cases/:caseId', controller.getCase);
-  router.patch('/cases/:caseId', controller.updateCase);
-  router.delete('/cases/:caseId', controller.deleteCase);
+  router.post('/cases', caseController.createCase);
+  router.get('/cases', caseController.listCases);
+  router.get('/cases/:caseId', caseController.getCase);
+  router.patch('/cases/:caseId', caseController.updateCase);
+  router.delete('/cases/:caseId', caseController.deleteCase);
 
-  router.post(
-    '/applications',
-    upload.fields([{ name: 'applications' }, { name: 'applications[]' }]),
-    controller.uploadApplications,
-  );
-  router.get('/applications', controller.listApplications);
-  router.get('/applications/:applicationId', controller.getApplication);
-  router.patch('/applications/:applicationId', controller.updateApplication);
-  router.delete('/applications/:applicationId', controller.deleteApplication);
+  for (const controller of extractControllers) {
+    const fields = [{ name: controller.fieldName }, { name: controller.fieldName + '[]' }];
+    router.post('/' + controller.fieldName, upload.fields(fields), controller.upload);
+  }
+
+  router.get('/applications', applicationController.listApplications);
+  router.get('/applications/:applicationId', applicationController.getApplication);
+  router.patch('/applications/:applicationId', applicationController.updateApplication);
+  router.delete('/applications/:applicationId', applicationController.deleteApplication);
 
   return router;
 }

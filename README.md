@@ -34,7 +34,7 @@ src/
   middleware/         error handler
   db/prisma.ts        Prisma client with the pg adapter
   ai/openai-client.ts OpenAI structured-output wrapper (created only when OPENAI_API_KEY is set)
-  modules/extract/    example module: repository -> service -> controller -> routes (+ extractors)
+  modules/extract/    example module: repository -> services -> controllers -> routes (+ extractors)
   generated/          Prisma client output (gitignored)
 ```
 
@@ -59,6 +59,15 @@ Express 5 passes errors from async handlers to the error handler, so you don't n
 2. In `src/container.ts`, create them in order and add the controller to the returned object.
 3. In `src/app.ts`, mount the routes: `app.use('/api/v1/<name>', <name>Routes(container.<name>Controller))`.
 4. For tests, add the repository to `Overrides` in `src/container.ts` and write an in-memory fake in `test/helpers/`.
+
+### Add an extractor
+
+An extractor turns uploaded documents into saved rows and plugs into the generic `ExtractController`:
+
+1. Create one class implementing `Extractor<T>` (from `src/modules/extract/extractors/`). Set `fieldName` (used as the URL path and multipart field name) and implement `extract(caseId, docs)`.
+2. Add one line to `extractControllers` in `src/container.ts`: `new ExtractController(new YourExtractor(...))`.
+
+Its `POST /api/v1/extract/<fieldName>` route is registered automatically.
 
 ## Errors
 

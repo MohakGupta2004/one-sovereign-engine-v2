@@ -3,6 +3,9 @@ import { z } from 'zod';
 
 import type { AiClient, AiResult } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
+import type { Application } from '../../../generated/prisma/client';
+import { caseNotFound } from '../extract.errors';
+import type { ExtractRepository } from '../extract.repository';
 import {
   type UploadedDoc,
   addFirstPageToPdf,
@@ -11,6 +14,7 @@ import {
   isImage,
   isPdf,
 } from './base.extractor';
+import type { Extractor } from './extractor';
 
 const MODEL = 'gpt-5.4-mini';
 const SYSTEM_PROMPT = `You read mortgage application documents and list every applicant.
@@ -26,14 +30,55 @@ function buildPrompt(expectedCount: number, texts: string[]): string {
   return prompt;
 }
 
-export class ApplicationExtractor {
-  private ai: AiClient;
+export class ApplicationExtractor implements Extractor<Application[]> {
+  fieldName = 'applications';
 
-  constructor(ai: AiClient) {
+  private ai: AiClient | null;
+  private repository: ExtractRepository;
+
+  constructor(ai: AiClient | null, repository: ExtractRepository) {
     this.ai = ai;
+    this.repository = repository;
   }
 
-  async extractNames(docs: UploadedDoc[], expectedCount: number): Promise<string[]> {
+  async extract(caseId: string, docs: UploadedDoc[]): Promise<Application[]> {
+    const caseRow = await this.repository.findCase(caseId);
+    if (!caseRow) throw caseNotFound();
+
+    const existingCount = await this.repository.countApplications(caseId);
+    if (existingCount > 0) {
+      throw new AppError(
+        409,
+        'applications_exist',
+        'This case already has applicants. Delete them first.',
+      );
+    }
+
+    if (docs.length === 0) {
+      throw new AppError(400, 'no_files', 'No files were uploaded.');
+    }
+
+    if (!this.ai) {
+      throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
+    }
+
+    const names = await this.readNames(this.ai, docs, caseRow.noOfApplicant);
+    if (names.length !== caseRow.noOfApplicant) {
+      throw new AppError(
+        422,
+        'applicant_count_mismatch',
+        `Expected ${caseRow.noOfApplicant} applicants but found ${names.length} in the documents.`,
+      );
+    }
+
+    return this.repository.createApplications(caseId, names);
+  }
+
+  private async readNames(
+    ai: AiClient,
+    docs: UploadedDoc[],
+    expectedCount: number,
+  ): Promise<string[]> {
     const texts: string[] = [];
     const scanned = await PDFDocument.create();
     let scannedCount = 0;
@@ -68,10 +113,10 @@ export class ApplicationExtractor {
     let result: AiResult<z.infer<typeof applicantsSchema>>;
 
     if (scannedCount === 0) {
-      result = await this.ai.parseText(MODEL, SYSTEM_PROMPT, prompt, applicantsSchema);
+      result = await ai.parseText(MODEL, SYSTEM_PROMPT, prompt, applicantsSchema);
     } else {
       const scannedBytes = await scanned.save();
-      result = await this.ai.parseFile(
+      result = await ai.parseFile(
         MODEL,
         SYSTEM_PROMPT,
         prompt,

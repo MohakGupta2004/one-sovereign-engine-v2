@@ -35,7 +35,14 @@ export function createApp(container: Container) {
   app.get('/api/v1/health', (req, res) => {
     res.json({ status: 'ok' });
   });
-  app.use('/api/v1/extract', extractRoutes(container.extractController));
+  app.use(
+    '/api/v1/extract',
+    extractRoutes(
+      container.caseController,
+      container.applicationController,
+      container.extractControllers,
+    ),
+  );
 
   app.use(notFound);
   app.use(errorHandler);

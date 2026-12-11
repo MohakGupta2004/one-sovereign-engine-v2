@@ -2,12 +2,15 @@ import { type AiClient, OpenAiClient } from './ai/openai-client';
 import type { Config } from './config';
 import { createPrismaClient } from './db/prisma';
 import { createLogger } from './logger';
+import { ApplicationController } from './modules/extract/application.controller';
+import { ApplicationService } from './modules/extract/application.service';
+import { CaseController } from './modules/extract/case.controller';
+import { CaseService } from './modules/extract/case.service';
 import { ExtractController } from './modules/extract/extract.controller';
 import {
   type ExtractRepository,
   PrismaExtractRepository,
 } from './modules/extract/extract.repository';
-import { ExtractService } from './modules/extract/extract.service';
 import { ApplicationExtractor } from './modules/extract/extractors';
 
 // Tests pass in-memory repositories and fake AI clients here instead of the real ones.
@@ -17,7 +20,8 @@ export type Overrides = {
 };
 
 // The one place that creates objects. Every class gets what it needs through its constructor.
-// To add a module: create its repository -> service -> controller here, then mount its routes in app.ts.
+// To add a module: create its repository -> services -> controllers here, then mount its routes in app.ts.
+// To add an extractor: create one class implementing Extractor and add one line to extractControllers below.
 export function createContainer(config: Config, overrides: Overrides = {}) {
   const logger = createLogger(config);
   const prisma = createPrismaClient(config.DATABASE_URL);
@@ -29,16 +33,28 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     ai = new OpenAiClient(config.OPENAI_API_KEY);
   }
 
-  let applicationExtractor: ApplicationExtractor | null = null;
-  if (ai) applicationExtractor = new ApplicationExtractor(ai);
-
   let extractRepository: ExtractRepository = new PrismaExtractRepository(prisma);
   if (overrides.extract) extractRepository = overrides.extract;
 
-  const extractService = new ExtractService(extractRepository, applicationExtractor);
-  const extractController = new ExtractController(extractService);
+  const caseService = new CaseService(extractRepository);
+  const applicationService = new ApplicationService(extractRepository);
 
-  return { config, logger, prisma, ai, extractController };
+  const caseController = new CaseController(caseService);
+  const applicationController = new ApplicationController(applicationService);
+
+  const extractControllers = [
+    new ExtractController(new ApplicationExtractor(ai, extractRepository)),
+  ];
+
+  return {
+    config,
+    logger,
+    prisma,
+    ai,
+    caseController,
+    applicationController,
+    extractControllers,
+  };
 }
 
 export type Container = ReturnType<typeof createContainer>;

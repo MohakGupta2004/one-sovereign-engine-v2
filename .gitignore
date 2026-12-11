@@ -180,3 +180,6 @@ bun.lockb
 
 # Prisma generated client
 src/generated/
+
+# Agent specs
+.redesign/
