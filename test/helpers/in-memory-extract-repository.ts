@@ -1,5 +1,8 @@
 import { type Application, type Case, Prisma } from '../../src/generated/prisma/client';
-import type { ExtractRepository } from '../../src/modules/extract/extract.repository';
+import type {
+  CreditScoreUpdate,
+  ExtractRepository,
+} from '../../src/modules/extract/extract.repository';
 import type {
   ApplicationUpdateData,
   CaseUpdateData,
@@ -79,7 +82,6 @@ export class InMemoryExtractRepository implements ExtractRepository {
       const row: Application = {
         applicationId: Bun.randomUUIDv7(),
         name,
-        netWorth: null,
         creditScore: null,
         annualIncome: null,
         caseId,
@@ -109,7 +111,6 @@ export class InMemoryExtractRepository implements ExtractRepository {
     if (!row) throw new Error(`no application ${applicationId}`);
 
     if (data.name !== undefined) row.name = data.name;
-    if (data.netWorth !== undefined) row.netWorth = new Prisma.Decimal(data.netWorth);
     if (data.annualIncome !== undefined) row.annualIncome = new Prisma.Decimal(data.annualIncome);
     if (data.creditScore !== undefined) row.creditScore = data.creditScore;
     return row;
@@ -121,5 +122,13 @@ export class InMemoryExtractRepository implements ExtractRepository {
       if (row.applicationId !== applicationId) remaining.push(row);
     }
     this.applications = remaining;
+  }
+
+  async updateCreditScores(updates: CreditScoreUpdate[]) {
+    for (const update of updates) {
+      const row = await this.findApplication(update.applicationId);
+      if (!row) throw new Error(`no application ${update.applicationId}`);
+      row.creditScore = update.creditScore;
+    }
   }
 }

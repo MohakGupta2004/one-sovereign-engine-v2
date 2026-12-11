@@ -5,6 +5,10 @@ import { AppError } from '../../errors/app-error';
 const MIN_NAME_LENGTH = 1;
 const MIN_APPLICANTS = 1;
 
+// Canadian bureau scores (Equifax, TransUnion) run 300-900.
+export const MIN_CREDIT_SCORE = 300;
+export const MAX_CREDIT_SCORE = 900;
+
 export const createCaseSchema = z.object({
   caseName: z.string().min(MIN_NAME_LENGTH),
   noOfApplicant: z.number().int().min(MIN_APPLICANTS),
@@ -22,13 +26,29 @@ export const updateCaseSchema = z.object({
 
 export const updateApplicationSchema = z.object({
   name: z.string().min(MIN_NAME_LENGTH).optional(),
-  netWorth: z.number().optional(),
   annualIncome: z.number().optional(),
-  creditScore: z.number().int().optional(),
+  creditScore: z.number().int().min(MIN_CREDIT_SCORE).max(MAX_CREDIT_SCORE).optional(),
+});
+
+const netWorthTypeSchema = z.enum(['INDIVIDUAL', 'COMBINED']);
+
+export const createFinancialRecordSchema = z.object({
+  applicationId: z.uuid(),
+  netWorthType: netWorthTypeSchema,
+  netWorth: z.number().nullable(),
+  secondaryApplicantIds: z.array(z.uuid()).default([]),
+});
+
+export const updateFinancialRecordSchema = z.object({
+  netWorthType: netWorthTypeSchema.optional(),
+  netWorth: z.number().nullable().optional(),
+  secondaryApplicantIds: z.array(z.uuid()).optional(),
 });
 
 export type CaseUpdateData = z.infer<typeof updateCaseSchema>;
 export type ApplicationUpdateData = z.infer<typeof updateApplicationSchema>;
+export type CreateFinancialRecordData = z.infer<typeof createFinancialRecordSchema>;
+export type UpdateFinancialRecordData = z.infer<typeof updateFinancialRecordSchema>;
 
 const idSchema = z.uuid();
 

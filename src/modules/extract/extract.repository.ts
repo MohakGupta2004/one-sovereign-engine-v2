@@ -1,5 +1,7 @@
-import type { Application, Case, PrismaClient } from '../../generated/prisma/client';
+import type { Application, Case, Prisma, PrismaClient } from '../../generated/prisma/client';
 import type { ApplicationUpdateData, CaseUpdateData } from './extract.schemas';
+
+export type CreditScoreUpdate = { applicationId: string; creditScore: number };
 
 // Services depend on this type, so tests can pass an in-memory fake.
 export type ExtractRepository = {
@@ -14,6 +16,7 @@ export type ExtractRepository = {
   findApplication(applicationId: string): Promise<Application | null>;
   updateApplication(applicationId: string, data: ApplicationUpdateData): Promise<Application>;
   deleteApplication(applicationId: string): Promise<void>;
+  updateCreditScores(updates: CreditScoreUpdate[]): Promise<void>;
 };
 
 export class PrismaExtractRepository implements ExtractRepository {
@@ -75,5 +78,18 @@ export class PrismaExtractRepository implements ExtractRepository {
 
   async deleteApplication(applicationId: string) {
     await this.prisma.application.delete({ where: { applicationId } });
+  }
+
+  async updateCreditScores(updates: CreditScoreUpdate[]) {
+    const operations: Prisma.PrismaPromise<Application>[] = [];
+    for (const update of updates) {
+      operations.push(
+        this.prisma.application.update({
+          where: { applicationId: update.applicationId },
+          data: { creditScore: update.creditScore },
+        }),
+      );
+    }
+    await this.prisma.$transaction(operations);
   }
 }

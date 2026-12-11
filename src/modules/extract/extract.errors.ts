@@ -7,3 +7,7 @@ export function caseNotFound() {
 export function applicationNotFound() {
   return new AppError(404, 'application_not_found', 'Application not found.');
 }
+
+export function financialRecordNotFound() {
+  return new AppError(404, 'financial_record_not_found', 'Financial record not found.');
+}

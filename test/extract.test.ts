@@ -257,11 +257,10 @@ describe('extract applications', () => {
 
     const updated = await request(app)
       .patch(`/api/v1/extract/applications/${applicationId}`)
-      .send({ name: 'John A. Smith', netWorth: 5000, annualIncome: 90000, creditScore: 700 });
+      .send({ name: 'John A. Smith', annualIncome: 90000, creditScore: 700 });
     expect(updated.status).toBe(200);
     expect(updated.body.name).toBe('John A. Smith');
     expect(updated.body.creditScore).toBe(700);
-    expect(Number(updated.body.netWorth)).toBe(5000);
 
     const deleted = await request(app).delete(`/api/v1/extract/applications/${applicationId}`);
     expect(deleted.status).toBe(204);

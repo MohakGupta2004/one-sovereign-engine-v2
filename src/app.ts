@@ -40,6 +40,7 @@ export function createApp(container: Container) {
     extractRoutes(
       container.caseController,
       container.applicationController,
+      container.financialRecordController,
       container.extractControllers,
     ),
   );

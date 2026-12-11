@@ -4,6 +4,7 @@ import multer from 'multer';
 import type { ApplicationController } from './application.controller';
 import type { CaseController } from './case.controller';
 import type { ExtractController } from './extract.controller';
+import type { FinancialRecordController } from './financial-record.controller';
 
 const MAX_FILES = 20;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -16,6 +17,7 @@ const upload = multer({
 export function extractRoutes(
   caseController: CaseController,
   applicationController: ApplicationController,
+  financialRecordController: FinancialRecordController,
   extractControllers: ExtractController<unknown>[],
 ) {
   const router = Router();
@@ -35,6 +37,18 @@ export function extractRoutes(
   router.get('/applications/:applicationId', applicationController.getApplication);
   router.patch('/applications/:applicationId', applicationController.updateApplication);
   router.delete('/applications/:applicationId', applicationController.deleteApplication);
+
+  router.get('/financial-records', financialRecordController.listFinancialRecords);
+  router.get('/financial-records/:financialRecordId', financialRecordController.getFinancialRecord);
+  router.post('/financial-records', financialRecordController.createFinancialRecord);
+  router.patch(
+    '/financial-records/:financialRecordId',
+    financialRecordController.updateFinancialRecord,
+  );
+  router.delete(
+    '/financial-records/:financialRecordId',
+    financialRecordController.deleteFinancialRecord,
+  );
 
   return router;
 }
