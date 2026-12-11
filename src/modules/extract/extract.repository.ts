@@ -1,0 +1,79 @@
+import type { Application, Case, PrismaClient } from '../../generated/prisma/client';
+import type { ApplicationUpdateData, CaseUpdateData } from './extract.schemas';
+
+// Services depend on this type, so tests can pass an in-memory fake.
+export type ExtractRepository = {
+  createCase(caseName: string, noOfApplicant: number): Promise<Case>;
+  listCases(): Promise<Case[]>;
+  findCase(caseId: string): Promise<Case | null>;
+  updateCase(caseId: string, data: CaseUpdateData): Promise<Case>;
+  deleteCase(caseId: string): Promise<void>;
+  countApplications(caseId: string): Promise<number>;
+  createApplications(caseId: string, names: string[]): Promise<Application[]>;
+  listApplications(caseId: string): Promise<Application[]>;
+  findApplication(applicationId: string): Promise<Application | null>;
+  updateApplication(applicationId: string, data: ApplicationUpdateData): Promise<Application>;
+  deleteApplication(applicationId: string): Promise<void>;
+};
+
+export class PrismaExtractRepository implements ExtractRepository {
+  private prisma: PrismaClient;
+
+  constructor(prisma: PrismaClient) {
+    this.prisma = prisma;
+  }
+
+  createCase(caseName: string, noOfApplicant: number) {
+    return this.prisma.case.create({ data: { caseName, noOfApplicant } });
+  }
+
+  listCases() {
+    return this.prisma.case.findMany();
+  }
+
+  findCase(caseId: string) {
+    return this.prisma.case.findUnique({ where: { caseId } });
+  }
+
+  updateCase(caseId: string, data: CaseUpdateData) {
+    return this.prisma.case.update({ where: { caseId }, data });
+  }
+
+  async deleteCase(caseId: string) {
+    await this.prisma.$transaction([
+      this.prisma.application.deleteMany({ where: { caseId } }),
+      this.prisma.property.deleteMany({ where: { caseId } }),
+      this.prisma.case.delete({ where: { caseId } }),
+    ]);
+  }
+
+  countApplications(caseId: string) {
+    return this.prisma.application.count({ where: { caseId } });
+  }
+
+  async createApplications(caseId: string, names: string[]) {
+    await this.prisma.application.createMany({
+      data: names.map((name) => ({ name, caseId })),
+    });
+    return this.listApplications(caseId);
+  }
+
+  listApplications(caseId: string) {
+    return this.prisma.application.findMany({
+      where: { caseId },
+      orderBy: { applicationId: 'asc' },
+    });
+  }
+
+  findApplication(applicationId: string) {
+    return this.prisma.application.findUnique({ where: { applicationId } });
+  }
+
+  updateApplication(applicationId: string, data: ApplicationUpdateData) {
+    return this.prisma.application.update({ where: { applicationId }, data });
+  }
+
+  async deleteApplication(applicationId: string) {
+    await this.prisma.application.delete({ where: { applicationId } });
+  }
+}

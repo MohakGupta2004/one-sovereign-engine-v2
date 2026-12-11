@@ -1,0 +1,125 @@
+import { type Application, type Case, Prisma } from '../../src/generated/prisma/client';
+import type { ExtractRepository } from '../../src/modules/extract/extract.repository';
+import type {
+  ApplicationUpdateData,
+  CaseUpdateData,
+} from '../../src/modules/extract/extract.schemas';
+
+export class InMemoryExtractRepository implements ExtractRepository {
+  private cases: Case[] = [];
+  private applications: Application[] = [];
+
+  async createCase(caseName: string, noOfApplicant: number) {
+    const row: Case = {
+      caseId: Bun.randomUUIDv7(),
+      caseName,
+      noOfApplicant,
+      completionDate: null,
+      purchasePrice: null,
+      depositGiven: null,
+      serviceCost: null,
+      requestedLoanAmount: null,
+    };
+    this.cases.push(row);
+    return row;
+  }
+
+  async listCases() {
+    return this.cases;
+  }
+
+  async findCase(caseId: string) {
+    for (const row of this.cases) {
+      if (row.caseId === caseId) return row;
+    }
+    return null;
+  }
+
+  async updateCase(caseId: string, data: CaseUpdateData) {
+    const row = await this.findCase(caseId);
+    if (!row) throw new Error(`no case ${caseId}`);
+
+    if (data.caseName !== undefined) row.caseName = data.caseName;
+    if (data.noOfApplicant !== undefined) row.noOfApplicant = data.noOfApplicant;
+    if (data.completionDate !== undefined) row.completionDate = data.completionDate;
+    if (data.purchasePrice !== undefined)
+      row.purchasePrice = new Prisma.Decimal(data.purchasePrice);
+    if (data.depositGiven !== undefined) row.depositGiven = new Prisma.Decimal(data.depositGiven);
+    if (data.serviceCost !== undefined) row.serviceCost = new Prisma.Decimal(data.serviceCost);
+    if (data.requestedLoanAmount !== undefined) {
+      row.requestedLoanAmount = new Prisma.Decimal(data.requestedLoanAmount);
+    }
+    return row;
+  }
+
+  async deleteCase(caseId: string) {
+    const remainingCases: Case[] = [];
+    for (const row of this.cases) {
+      if (row.caseId !== caseId) remainingCases.push(row);
+    }
+    this.cases = remainingCases;
+
+    const remainingApplications: Application[] = [];
+    for (const row of this.applications) {
+      if (row.caseId !== caseId) remainingApplications.push(row);
+    }
+    this.applications = remainingApplications;
+  }
+
+  async countApplications(caseId: string) {
+    let count = 0;
+    for (const row of this.applications) {
+      if (row.caseId === caseId) count++;
+    }
+    return count;
+  }
+
+  async createApplications(caseId: string, names: string[]) {
+    for (const name of names) {
+      const row: Application = {
+        applicationId: Bun.randomUUIDv7(),
+        name,
+        netWorth: null,
+        creditScore: null,
+        annualIncome: null,
+        caseId,
+      };
+      this.applications.push(row);
+    }
+    return this.listApplications(caseId);
+  }
+
+  async listApplications(caseId: string) {
+    const rows: Application[] = [];
+    for (const row of this.applications) {
+      if (row.caseId === caseId) rows.push(row);
+    }
+    return rows;
+  }
+
+  async findApplication(applicationId: string) {
+    for (const row of this.applications) {
+      if (row.applicationId === applicationId) return row;
+    }
+    return null;
+  }
+
+  async updateApplication(applicationId: string, data: ApplicationUpdateData) {
+    const row = await this.findApplication(applicationId);
+    if (!row) throw new Error(`no application ${applicationId}`);
+
+    if (data.name !== undefined) row.name = data.name;
+    if (data.netWorth !== undefined) row.netWorth = new Prisma.Decimal(data.netWorth);
+    if (data.annualIncome !== undefined) row.annualIncome = new Prisma.Decimal(data.annualIncome);
+    if (data.creditScore !== undefined) row.creditScore = data.creditScore;
+    return row;
+  }
+
+  async deleteApplication(applicationId: string) {
+    const remaining: Application[] = [];
+    for (const row of this.applications) {
+      if (row.applicationId !== applicationId) remaining.push(row);
+    }
+    this.applications = remaining;
+  }
+}

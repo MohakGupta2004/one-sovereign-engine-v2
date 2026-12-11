@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 
 import { AppError } from '../errors/app-error';
 
@@ -13,6 +14,11 @@ export function notFound(req: Request, res: Response) {
 export function errorHandler(error: unknown, req: Request, res: Response, next: NextFunction) {
   if (error instanceof AppError) {
     res.status(error.status).json({ error: { code: error.code, message: error.message } });
+    return;
+  }
+
+  if (error instanceof multer.MulterError) {
+    res.status(400).json({ error: { code: 'upload_error', message: error.message } });
     return;
   }
 

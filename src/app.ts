@@ -7,7 +7,7 @@ import { pinoHttp } from 'pino-http';
 
 import type { Container } from './container';
 import { errorHandler, notFound } from './middleware/error-handler';
-import { authRoutes } from './modules/auth/auth.routes';
+import { extractRoutes } from './modules/extract/extract.routes';
 
 export function createApp(container: Container) {
   const app = express();
@@ -35,7 +35,7 @@ export function createApp(container: Container) {
   app.get('/api/v1/health', (req, res) => {
     res.json({ status: 'ok' });
   });
-  app.use('/api/v1/auth', authRoutes(container.authController, container.authMiddleware));
+  app.use('/api/v1/extract', extractRoutes(container.extractController));
 
   app.use(notFound);
   app.use(errorHandler);

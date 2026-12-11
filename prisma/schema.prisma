@@ -7,11 +7,42 @@ datasource db {
   provider = "postgresql"
 }
 
-model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  emailVerified DateTime?
-  password      String
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @default(now()) @updatedAt
+model Case {
+  caseId              String    @id @default(uuid(7)) @map("case_id") @db.Uuid
+  caseName            String    @map("case_name")
+  noOfApplicant       Int       @map("no_of_applicant")
+  completionDate      DateTime? @map("completion_date")
+  purchasePrice       Decimal?  @map("purchase_price") @db.Decimal(12, 2)
+  depositGiven        Decimal?  @map("deposite_given") @db.Decimal(12, 2)
+  serviceCost         Decimal?  @map("service_cost") @db.Decimal(12, 2)
+  requestedLoanAmount Decimal?  @map("requested_loan_amount") @db.Decimal(12, 2)
+
+  applications Application[]
+  properties   Property[]
+
+  @@map("case")
+}
+
+model Application {
+  applicationId String   @id @default(uuid(7)) @map("application_id") @db.Uuid
+  name          String
+  netWorth      Decimal? @map("net_worth") @db.Decimal(14, 2)
+  creditScore   Int?     @map("credit_score")
+  annualIncome  Decimal? @map("annual_income") @db.Decimal(14, 2)
+  caseId        String   @map("case_id") @db.Uuid
+
+  case Case @relation(fields: [caseId], references: [caseId])
+
+  @@map("application")
+}
+
+model Property {
+  propertyId      String  @id @default(uuid(7)) @map("property_id") @db.Uuid
+  proposedAddress String  @map("proposed_address")
+  legalAddress    String? @map("legal_address")
+  caseId          String  @map("case_id") @db.Uuid
+
+  case Case @relation(fields: [caseId], references: [caseId])
+
+  @@map("property")
 }

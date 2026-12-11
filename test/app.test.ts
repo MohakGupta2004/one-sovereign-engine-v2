@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import request from 'supertest';
 
-import { InMemoryUserRepository } from './helpers/in-memory-user-repository';
+import { InMemoryExtractRepository } from './helpers/in-memory-extract-repository';
 import { createTestApp } from './helpers/test-app';
 
 describe('app', () => {
@@ -20,7 +20,7 @@ describe('app', () => {
 
   it('returns a JSON 400 for a malformed JSON body', async () => {
     const response = await request(createTestApp())
-      .post('/api/v1/auth/login')
+      .post('/api/v1/extract/cases')
       .set('Content-Type', 'application/json')
       .send('{not json');
     expect(response.status).toBe(400);
@@ -30,20 +30,18 @@ describe('app', () => {
   it('returns a JSON 413 for a body over the size limit', async () => {
     const tooBig = 'x'.repeat(200 * 1024);
     const response = await request(createTestApp())
-      .post('/api/v1/auth/login')
-      .send({ email: 'a@example.com', password: tooBig });
+      .post('/api/v1/extract/cases')
+      .send({ caseName: tooBig, noOfApplicant: 1 });
     expect(response.status).toBe(413);
     expect(response.body.error.code).toBe('entity_too_large');
   });
 
   it('turns an async error into a JSON 500 without details', async () => {
-    const users = new InMemoryUserRepository();
-    users.findByEmail = async () => {
+    const extract = new InMemoryExtractRepository();
+    extract.listCases = async () => {
       throw new Error('database is down');
     };
-    const response = await request(createTestApp(users))
-      .post('/api/v1/auth/login')
-      .send({ email: 'a@example.com', password: 'whatever' });
+    const response = await request(createTestApp({ extract })).get('/api/v1/extract/cases');
     expect(response.status).toBe(500);
     expect(response.body).toEqual({
       error: { code: 'internal_error', message: 'Something went wrong.' },
