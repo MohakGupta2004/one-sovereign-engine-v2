@@ -1,5 +1,6 @@
 import { type Application, type Case, Prisma } from '../../src/generated/prisma/client';
 import type {
+  AnnualIncomeUpdate,
   CreditScoreUpdate,
   ExtractRepository,
 } from '../../src/modules/extract/extract.repository';
@@ -80,6 +81,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
         name,
         creditScore: null,
         annualIncome: null,
+        taxYear: null,
         caseId,
       };
       this.applications.push(row);
@@ -108,6 +110,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
 
     if (data.name !== undefined) row.name = data.name;
     if (data.annualIncome !== undefined) row.annualIncome = new Prisma.Decimal(data.annualIncome);
+    if (data.taxYear !== undefined) row.taxYear = data.taxYear;
     if (data.creditScore !== undefined) row.creditScore = data.creditScore;
     return row;
   }
@@ -126,6 +129,18 @@ export class InMemoryExtractRepository implements ExtractRepository {
       if (!row) throw new Error(`no application ${update.applicationId}`);
       row.creditScore = update.creditScore;
     }
+  }
+
+  async updateAnnualIncomes(updates: AnnualIncomeUpdate[]) {
+    const rows: Application[] = [];
+    for (const update of updates) {
+      const row = await this.findApplication(update.applicationId);
+      if (!row) throw new Error(`no application ${update.applicationId}`);
+      row.annualIncome = new Prisma.Decimal(update.annualIncome);
+      row.taxYear = update.taxYear;
+      rows.push(row);
+    }
+    return rows;
   }
 
   async addCaseCost(caseId: string, cost: number) {

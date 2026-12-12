@@ -12,6 +12,7 @@ import {
   PrismaExtractRepository,
 } from './modules/extract/extract.repository';
 import {
+  AnnualIncomeExtractor,
   ApplicationExtractor,
   AppraisalExtractor,
   CpsExtractor,
@@ -81,6 +82,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     new ExtractController(new ApplicationExtractor(ai, extractRepository)),
     new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
     new ExtractController(new CreditScoreExtractor(ai, extractRepository)),
+    new ExtractController(new AnnualIncomeExtractor(ai, extractRepository)),
     new ExtractController(new AppraisalExtractor(ai, extractRepository, propertyRepository)),
     new ExtractController(new CpsExtractor(ai, extractRepository, propertyRepository)),
   ];

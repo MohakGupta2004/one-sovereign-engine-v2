@@ -28,6 +28,8 @@ model Application {
   name          String
   creditScore   Int?     @map("credit_score")
   annualIncome  Decimal? @map("annual_income") @db.Decimal(14, 2)
+  // Tax year of the T1/NOA the annual income was read from.
+  taxYear       Int?     @map("tax_year")
   caseId        String   @map("case_id") @db.Uuid
 
   case                Case               @relation(fields: [caseId], references: [caseId])

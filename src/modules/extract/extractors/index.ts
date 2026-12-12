@@ -1,3 +1,4 @@
+export { AnnualIncomeExtractor } from './annual-income.extractor';
 export { ApplicationExtractor } from './application.extractor';
 export { AppraisalExtractor } from './appraisal.extractor';
 export { CpsExtractor } from './cps.extractor';

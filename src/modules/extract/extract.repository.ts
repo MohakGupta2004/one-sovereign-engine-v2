@@ -3,6 +3,8 @@ import type { ApplicationUpdateData, CaseUpdateData } from './extract.schemas';
 
 export type CreditScoreUpdate = { applicationId: string; creditScore: number };
 
+export type AnnualIncomeUpdate = { applicationId: string; annualIncome: number; taxYear: number };
+
 // Services depend on this type, so tests can pass an in-memory fake.
 export type ExtractRepository = {
   createCase(caseName: string, noOfApplicant: number): Promise<Case>;
@@ -17,6 +19,7 @@ export type ExtractRepository = {
   updateApplication(applicationId: string, data: ApplicationUpdateData): Promise<Application>;
   deleteApplication(applicationId: string): Promise<void>;
   updateCreditScores(updates: CreditScoreUpdate[]): Promise<void>;
+  updateAnnualIncomes(updates: AnnualIncomeUpdate[]): Promise<Application[]>;
   addCaseCost(caseId: string, cost: number): Promise<void>;
 };
 
@@ -92,6 +95,19 @@ export class PrismaExtractRepository implements ExtractRepository {
       );
     }
     await this.prisma.$transaction(operations);
+  }
+
+  async updateAnnualIncomes(updates: AnnualIncomeUpdate[]) {
+    const operations: Prisma.PrismaPromise<Application>[] = [];
+    for (const update of updates) {
+      operations.push(
+        this.prisma.application.update({
+          where: { applicationId: update.applicationId },
+          data: { annualIncome: update.annualIncome, taxYear: update.taxYear },
+        }),
+      );
+    }
+    return this.prisma.$transaction(operations);
   }
 
   // increment is atomic, so parallel API calls on one case don't lose cost.

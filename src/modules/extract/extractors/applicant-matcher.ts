@@ -46,7 +46,18 @@ function firstAndLastWords(normalized: string): FirstAndLastWords | null {
   return { first: words[0], last: words[words.length - 1] };
 }
 
-// All applicants matching a name. A full match wins over a first/last word match.
+const MIN_SUBSET_WORDS = 2;
+
+// True when every target word appears in nameWords, in the same order.
+function isWordSubsequence(targetWords: string[], nameWords: string[]): boolean {
+  let targetIndex = 0;
+  for (const word of nameWords) {
+    if (targetIndex < targetWords.length && word === targetWords[targetIndex]) targetIndex += 1;
+  }
+  return targetIndex === targetWords.length;
+}
+
+// All applicants matching a name: exact, else same first and last word, else shortened name (first word and ordered subset).
 export function findApplicant(name: string, applicants: Application[]): Application[] {
   const target = normalizeName(name);
 
@@ -67,7 +78,18 @@ export function findApplicant(name: string, applicants: Application[]): Applicat
       partial.push(applicant);
     }
   }
-  return partial;
+  if (partial.length > 0) return partial;
+
+  const targetList = target.split(' ');
+  if (targetList.length < MIN_SUBSET_WORDS) return [];
+
+  const shortened: Application[] = [];
+  for (const applicant of applicants) {
+    const nameList = normalizeName(applicant.name).split(' ');
+    if (nameList[0] !== targetList[0]) continue;
+    if (isWordSubsequence(targetList, nameList)) shortened.push(applicant);
+  }
+  return shortened;
 }
 
 export function containsId(ids: string[], id: string): boolean {
