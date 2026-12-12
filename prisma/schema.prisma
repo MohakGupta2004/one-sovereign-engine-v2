@@ -56,7 +56,8 @@ model FinancialRecord {
 
 model ApplicantMapping {
   primaryApplicantId   String @map("primary_applicant_id") @db.Uuid
-  secondaryApplicantId String @map("secondary_applicant_id") @db.Uuid
+  // One person can be the secondary of only one primary, so income is never added twice.
+  secondaryApplicantId String @unique @map("secondary_applicant_id") @db.Uuid
 
   primaryApplicant   Application @relation("PrimaryApplicant", fields: [primaryApplicantId], references: [applicationId], onDelete: Cascade)
   secondaryApplicant Application @relation("SecondaryApplicant", fields: [secondaryApplicantId], references: [applicationId], onDelete: Cascade)

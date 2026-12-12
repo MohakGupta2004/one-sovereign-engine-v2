@@ -153,7 +153,7 @@ export class PrismaFinancialRecordRepository implements FinancialRecordRepositor
   }
 
   async findPrimaryOf(secondaryApplicationId: string) {
-    const row = await this.prisma.applicantMapping.findFirst({
+    const row = await this.prisma.applicantMapping.findUnique({
       where: { secondaryApplicantId: secondaryApplicationId },
     });
     if (!row) return null;
