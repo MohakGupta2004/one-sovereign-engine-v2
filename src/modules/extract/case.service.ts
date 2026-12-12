@@ -23,6 +23,12 @@ export class CaseService {
     return row;
   }
 
+  async getAiCost(caseId: string) {
+    const row = await this.repository.findCase(caseId);
+    if (!row) throw caseNotFound();
+    return { caseId: row.caseId, aiCost: row.aiCost };
+  }
+
   async updateCase(caseId: string, data: CaseUpdateData) {
     const row = await this.repository.findCase(caseId);
     if (!row) throw caseNotFound();

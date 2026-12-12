@@ -22,6 +22,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
       depositGiven: null,
       serviceCost: null,
       requestedLoanAmount: null,
+      aiCost: new Prisma.Decimal(0),
     };
     this.cases.push(row);
     return row;
@@ -130,5 +131,11 @@ export class InMemoryExtractRepository implements ExtractRepository {
       if (!row) throw new Error(`no application ${update.applicationId}`);
       row.creditScore = update.creditScore;
     }
+  }
+
+  async addCaseCost(caseId: string, cost: number) {
+    const row = await this.findCase(caseId);
+    if (!row) throw new Error(`no case ${caseId}`);
+    row.aiCost = row.aiCost.plus(cost);
   }
 }

@@ -16,6 +16,8 @@ model Case {
   depositGiven        Decimal?  @map("deposite_given") @db.Decimal(12, 2)
   serviceCost         Decimal?  @map("service_cost") @db.Decimal(12, 2)
   requestedLoanAmount Decimal?  @map("requested_loan_amount") @db.Decimal(12, 2)
+  // Total USD spent on AI calls for this case (all extraction APIs added together).
+  aiCost              Decimal   @default(0) @map("ai_cost") @db.Decimal(12, 6)
 
   applications Application[]
   properties   Property[]

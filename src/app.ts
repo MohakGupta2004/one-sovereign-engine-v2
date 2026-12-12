@@ -41,6 +41,7 @@ export function createApp(container: Container) {
       container.caseController,
       container.applicationController,
       container.financialRecordController,
+      container.propertyController,
       container.extractControllers,
     ),
   );

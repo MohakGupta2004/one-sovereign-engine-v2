@@ -3,7 +3,7 @@ import { zodTextFormat } from 'openai/helpers/zod';
 import type { ResponseInputContent } from 'openai/resources/responses/responses';
 import type { z } from 'zod';
 
-export type Usage = { input_tokens: number; output_tokens: number };
+export type Usage = { input_tokens: number; output_tokens: number; cached_input_tokens?: number };
 
 export type AiResult<T> = { data: T; usage: Usage };
 
@@ -102,6 +102,7 @@ export class OpenAiClient implements AiClient {
     const usage = {
       input_tokens: response.usage?.input_tokens || 0,
       output_tokens: response.usage?.output_tokens || 0,
+      cached_input_tokens: response.usage?.input_tokens_details?.cached_tokens || 0,
     };
     return { data: response.output_parsed as z.infer<S>, usage };
   }

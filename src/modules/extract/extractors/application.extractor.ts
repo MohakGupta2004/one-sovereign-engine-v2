@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
+import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient, AiResult } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Application } from '../../../generated/prisma/client';
@@ -62,7 +63,7 @@ export class ApplicationExtractor implements Extractor<Application[]> {
       throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
     }
 
-    const names = await this.readNames(this.ai, docs, caseRow.noOfApplicant);
+    const names = await this.readNames(this.ai, caseId, docs, caseRow.noOfApplicant);
     if (names.length !== caseRow.noOfApplicant) {
       throw new AppError(
         422,
@@ -76,6 +77,7 @@ export class ApplicationExtractor implements Extractor<Application[]> {
 
   private async readNames(
     ai: AiClient,
+    caseId: string,
     docs: UploadedDoc[],
     expectedCount: number,
   ): Promise<string[]> {
@@ -124,6 +126,9 @@ export class ApplicationExtractor implements Extractor<Application[]> {
         applicantsSchema,
       );
     }
+
+    // Save the cost first: the call is paid even if the result is rejected below.
+    await this.repository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
 
     const names: string[] = [];
     for (const applicant of result.data.applicants) {

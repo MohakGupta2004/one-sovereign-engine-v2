@@ -13,6 +13,7 @@ import {
 } from './modules/extract/extract.repository';
 import {
   ApplicationExtractor,
+  AppraisalExtractor,
   CreditScoreExtractor,
   PnwExtractor,
 } from './modules/extract/extractors';
@@ -22,11 +23,18 @@ import {
   PrismaFinancialRecordRepository,
 } from './modules/extract/financial-record.repository';
 import { FinancialRecordService } from './modules/extract/financial-record.service';
+import { PropertyController } from './modules/extract/property.controller';
+import {
+  PrismaPropertyRepository,
+  type PropertyRepository,
+} from './modules/extract/property.repository';
+import { PropertyService } from './modules/extract/property.service';
 
 // Tests pass in-memory repositories and fake AI clients here instead of the real ones.
 export type Overrides = {
   extract?: ExtractRepository;
   financialRecord?: FinancialRecordRepository;
+  property?: PropertyRepository;
   ai?: AiClient;
 };
 
@@ -52,21 +60,27 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   );
   if (overrides.financialRecord) financialRecordRepository = overrides.financialRecord;
 
+  let propertyRepository: PropertyRepository = new PrismaPropertyRepository(prisma);
+  if (overrides.property) propertyRepository = overrides.property;
+
   const caseService = new CaseService(extractRepository);
   const applicationService = new ApplicationService(extractRepository);
   const financialRecordService = new FinancialRecordService(
     financialRecordRepository,
     extractRepository,
   );
+  const propertyService = new PropertyService(propertyRepository, extractRepository);
 
   const caseController = new CaseController(caseService);
   const applicationController = new ApplicationController(applicationService);
   const financialRecordController = new FinancialRecordController(financialRecordService);
+  const propertyController = new PropertyController(propertyService);
 
   const extractControllers = [
     new ExtractController(new ApplicationExtractor(ai, extractRepository)),
     new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
     new ExtractController(new CreditScoreExtractor(ai, extractRepository)),
+    new ExtractController(new AppraisalExtractor(ai, extractRepository, propertyRepository)),
   ];
 
   return {
@@ -77,6 +91,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     caseController,
     applicationController,
     financialRecordController,
+    propertyController,
     extractControllers,
   };
 }

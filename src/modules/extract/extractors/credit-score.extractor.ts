@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Application } from '../../../generated/prisma/client';
@@ -104,6 +105,8 @@ export class CreditScoreExtractor implements Extractor<Application[]> {
       'high',
       creditScoreSchema,
     );
+    // Save the cost first: the call is paid even if the result is rejected below.
+    await this.repository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
 
     const updates = this.buildUpdates(result.data.credit_scores, applicants);
 
