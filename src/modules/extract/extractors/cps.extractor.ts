@@ -37,6 +37,8 @@ Return one entry per property that has a contract:
 - property_number: the number of the matching property from the list of properties on this case. Match on the civic address of the property being bought (unit number, street, city). Use the number only, for example 1.
 - purchase_price: the purchase price exactly as stated, as a number without currency symbols or commas. If an addendum, amendment or accepted counter-offer changes the price, use the latest agreed price.
 - deposits: every deposit amount the buyer pays toward this purchase, as numbers without currency symbols or commas (for example an initial deposit and a further deposit are two entries). If an addendum changes a deposit, use the latest agreed amount. Empty list if no deposit is stated.
+- completion_date: the Completion Date of the contract (the day the sale completes) in YYYY-MM-DD format. If an addendum, amendment or accepted counter-offer changes it, use the latest agreed date. Use null if no completion date is stated.
+BC contracts print the Completion, Possession and Adjustment dates next to each other, plus offer, acceptance and subject-removal dates; never use any date except the Completion Date as completion_date.
 Form-style contracts print labels and filled-in values in separate places, so a value can be far from its label: match each value to its label before using it.
 Never use the MLS number, PID, postal code, licence or brokerage numbers, dates or any other reference number as a price or deposit.
 If you cannot tell which value is the purchase price, use null. Never add numbers together, never calculate, never invent or guess values. Only include contracts for properties in the list.`;
@@ -47,6 +49,7 @@ const cpsSchema = z.object({
       property_number: z.number().int(),
       purchase_price: z.number().nullable(),
       deposits: z.array(z.number()),
+      completion_date: z.string().nullable(),
     }),
   ),
 });
@@ -62,6 +65,23 @@ type ReadDocumentsResult = {
 };
 
 type PropertyUpdate = { propertyId: string; purchasePrice: number; depositGiven: number };
+
+type CpsUpdates = { updates: PropertyUpdate[]; completionDate: Date | null };
+
+const DATE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseCompletionDate(value: string, address: string): Date {
+  const date = new Date(value + 'T00:00:00Z');
+  const isValid = DATE_FORMAT.test(value) && !Number.isNaN(date.getTime());
+  if (!isValid || date.toISOString().slice(0, 10) !== value) {
+    throw new AppError(
+      422,
+      'invalid_completion_date',
+      `Completion date ${value} for ${address} is not a valid date.`,
+    );
+  }
+  return date;
+}
 
 function isTextPage(text: string): boolean {
   return text.length >= MIN_PAGE_TEXT_LENGTH;
@@ -91,7 +111,7 @@ function buildPrompt(properties: Property[], texts: string[], scannedLabels: str
 }
 
 // Check every contract before writing anything, so one bad contract saves nothing.
-function buildUpdates(contracts: CpsContract[], properties: Property[]): PropertyUpdate[] {
+function buildUpdates(contracts: CpsContract[], properties: Property[]): CpsUpdates {
   if (contracts.length === 0) {
     throw new AppError(
       422,
@@ -102,6 +122,7 @@ function buildUpdates(contracts: CpsContract[], properties: Property[]): Propert
 
   const updates: PropertyUpdate[] = [];
   const usedNumbers: number[] = [];
+  let completionDate: Date | null = null;
 
   for (const contract of contracts) {
     const number = contract.property_number;
@@ -152,10 +173,16 @@ function buildUpdates(contracts: CpsContract[], properties: Property[]): Propert
       );
     }
 
+    if (contract.completion_date !== null) {
+      const date = parseCompletionDate(contract.completion_date, property.proposedAddress);
+      // The earliest closing is when financing is first needed.
+      if (completionDate === null || date < completionDate) completionDate = date;
+    }
+
     updates.push({ propertyId: property.propertyId, purchasePrice, depositGiven });
   }
 
-  return updates;
+  return { updates, completionDate };
 }
 
 export class CpsExtractor implements Extractor<Property[]> {
@@ -202,12 +229,15 @@ export class CpsExtractor implements Extractor<Property[]> {
       read.scannedLabels,
     );
 
-    const updates = buildUpdates(contracts, properties);
+    const { updates, completionDate } = buildUpdates(contracts, properties);
     for (const update of updates) {
       await this.propertyRepository.update(update.propertyId, {
         purchasePrice: update.purchasePrice,
         depositGiven: update.depositGiven,
       });
+    }
+    if (completionDate !== null) {
+      await this.extractRepository.updateCase(caseId, { completionDate });
     }
     return this.propertyRepository.listByCase(caseId);
   }

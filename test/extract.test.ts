@@ -55,6 +55,7 @@ type CpsContract = {
   property_number: number;
   purchase_price: number | null;
   deposits: number[];
+  completion_date: string | null;
 };
 
 // Records which AI method was called, so tests can check the text or vision path.
@@ -372,7 +373,12 @@ describe('extract applications', () => {
 describe('extract cps', () => {
   it('extracts a text CPS and saves the purchase price and deposits', async () => {
     const { ai, calls } = fakeCpsAi([
-      { property_number: 1, purchase_price: 800000, deposits: [20000, 20000] },
+      {
+        property_number: 1,
+        purchase_price: 800000,
+        deposits: [20000, 20000],
+        completion_date: '2027-03-15',
+      },
     ]);
     const propertyRepository = new InMemoryPropertyRepository();
     const app = createTestApp({ ai, property: propertyRepository });
@@ -393,11 +399,79 @@ describe('extract cps', () => {
     const cost = await request(app).get(`/api/v1/extract/cases/${caseId}/ai-cost`);
     expect(cost.status).toBe(200);
     expect(Number(cost.body.aiCost)).toBeGreaterThan(0);
+
+    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    expect(caseResponse.body.completionDate.startsWith('2027-03-15')).toBe(true);
+  });
+
+  it('keeps the existing case date when the contract has no completion date', async () => {
+    const { ai } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [], completion_date: null },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+    await request(app)
+      .patch(`/api/v1/extract/cases/${caseId}`)
+      .send({ completionDate: '2027-01-02' });
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    expect(caseResponse.body.completionDate.startsWith('2027-01-02')).toBe(true);
+  });
+
+  it('rejects an impossible completion date and saves nothing', async () => {
+    const { ai } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [], completion_date: '2027-02-30' },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe('invalid_completion_date');
+    const rows = await propertyRepository.listByCase(caseId);
+    expect(rows[0].purchasePrice).toBeNull();
+    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    expect(caseResponse.body.completionDate).toBeNull();
+  });
+
+  it('uses the earliest completion date when there are several contracts', async () => {
+    const { ai } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [], completion_date: '2027-05-01' },
+      { property_number: 2, purchase_price: 600000, deposits: [], completion_date: '2027-04-01' },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+    await seedProperty(propertyRepository, caseId, '456 Oak Avenue');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    expect(caseResponse.body.completionDate.startsWith('2027-04-01')).toBe(true);
   });
 
   it('sends a PNG image to the vision model', async () => {
     const { ai, calls } = fakeCpsAi([
-      { property_number: 1, purchase_price: 800000, deposits: [40000] },
+      { property_number: 1, purchase_price: 800000, deposits: [40000], completion_date: null },
     ]);
     const propertyRepository = new InMemoryPropertyRepository();
     const app = createTestApp({ ai, property: propertyRepository });
@@ -415,7 +489,7 @@ describe('extract cps', () => {
 
   it('sends a scanned page with only a signature stamp to the vision model', async () => {
     const { ai, calls } = fakeCpsAi([
-      { property_number: 1, purchase_price: 800000, deposits: [40000] },
+      { property_number: 1, purchase_price: 800000, deposits: [40000], completion_date: null },
     ]);
     const propertyRepository = new InMemoryPropertyRepository();
     const app = createTestApp({ ai, property: propertyRepository });
@@ -447,7 +521,9 @@ describe('extract cps', () => {
   });
 
   it('rejects a deposit bigger than the price and saves nothing', async () => {
-    const { ai } = fakeCpsAi([{ property_number: 1, purchase_price: 500000, deposits: [600000] }]);
+    const { ai } = fakeCpsAi([
+      { property_number: 1, purchase_price: 500000, deposits: [600000], completion_date: null },
+    ]);
     const propertyRepository = new InMemoryPropertyRepository();
     const app = createTestApp({ ai, property: propertyRepository });
     const caseId = await createCase(app, 1);
