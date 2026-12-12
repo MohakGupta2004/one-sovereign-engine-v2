@@ -1,0 +1,338 @@
+import { PDFDocument } from 'pdf-lib';
+import { z } from 'zod';
+
+import { calculateCost } from '../../../ai/ai-cost';
+import type { AiClient, AiResult } from '../../../ai/openai-client';
+import { AppError } from '../../../errors/app-error';
+import type { Property } from '../../../generated/prisma/client';
+import { caseNotFound } from '../extract.errors';
+import type { ExtractRepository } from '../extract.repository';
+import type { PropertyRepository } from '../property.repository';
+import {
+  MAX_AI_FILE_BYTES,
+  type UploadedDoc,
+  addFirstPageToPdf,
+  addPagesToPdf,
+  addPngPageToPdf,
+  getAllPagesText,
+  isImage,
+  isPdf,
+  renderPdfPagesByIndex,
+  unreadableFile,
+  unsupportedFile,
+} from './base.extractor';
+import type { Extractor } from './extractor';
+
+const MODEL = 'gpt-5.4-mini';
+
+const MAX_PAGES = 40;
+
+// A scanned page can still carry a short e-signature stamp ("Authentisign ID: ..."), so a real
+// text page must have much more text than that. A CPS form page has thousands of characters.
+const MIN_PAGE_TEXT_LENGTH = 300;
+
+const SYSTEM_PROMPT = `You read Contracts of Purchase and Sale (CPS) for residential real estate in British Columbia, Canada, for a mortgage case.
+The uploaded files can hold one contract or several (for example one per property), plus addenda, amendments and counter-offers.
+Return one entry per property that has a contract:
+- property_number: the number of the matching property from the list of properties on this case. Match on the civic address of the property being bought (unit number, street, city). Use the number only, for example 1.
+- purchase_price: the purchase price exactly as stated, as a number without currency symbols or commas. If an addendum, amendment or accepted counter-offer changes the price, use the latest agreed price.
+- deposits: every deposit amount the buyer pays toward this purchase, as numbers without currency symbols or commas (for example an initial deposit and a further deposit are two entries). If an addendum changes a deposit, use the latest agreed amount. Empty list if no deposit is stated.
+Form-style contracts print labels and filled-in values in separate places, so a value can be far from its label: match each value to its label before using it.
+Never use the MLS number, PID, postal code, licence or brokerage numbers, dates or any other reference number as a price or deposit.
+If you cannot tell which value is the purchase price, use null. Never add numbers together, never calculate, never invent or guess values. Only include contracts for properties in the list.`;
+
+const cpsSchema = z.object({
+  contracts: z.array(
+    z.object({
+      property_number: z.number().int(),
+      purchase_price: z.number().nullable(),
+      deposits: z.array(z.number()),
+    }),
+  ),
+});
+
+type CpsContract = z.infer<typeof cpsSchema>['contracts'][number];
+
+type ReadDocumentResult = { texts: string[]; scannedLabels: string[]; pageCount: number };
+
+type ReadDocumentsResult = {
+  texts: string[];
+  scannedLabels: string[];
+  merged: PDFDocument;
+};
+
+type PropertyUpdate = { propertyId: string; purchasePrice: number; depositGiven: number };
+
+function isTextPage(text: string): boolean {
+  return text.length >= MIN_PAGE_TEXT_LENGTH;
+}
+
+function buildPrompt(properties: Property[], texts: string[], scannedLabels: string[]): string {
+  let prompt = 'Properties on this case:';
+  for (let index = 0; index < properties.length; index++) {
+    prompt += `\nProperty ${index + 1} = ${properties[index].proposedAddress}`;
+  }
+
+  // The attached PDF merges only the scanned pages, so say where each page came from.
+  if (scannedLabels.length > 0) {
+    prompt += '\n\nPages of the attached PDF:';
+    for (let index = 0; index < scannedLabels.length; index++) {
+      prompt += `\nPage ${index + 1} = ${scannedLabels[index]}`;
+    }
+  }
+
+  if (texts.length > 0) {
+    prompt += '\n\nText layer of the pages (includes typed values of fillable form fields):';
+  }
+  for (const text of texts) {
+    prompt += `\n\n${text}`;
+  }
+  return prompt;
+}
+
+// Check every contract before writing anything, so one bad contract saves nothing.
+function buildUpdates(contracts: CpsContract[], properties: Property[]): PropertyUpdate[] {
+  if (contracts.length === 0) {
+    throw new AppError(
+      422,
+      'no_purchase_price_found',
+      'No purchase price was found in the documents.',
+    );
+  }
+
+  const updates: PropertyUpdate[] = [];
+  const usedNumbers: number[] = [];
+
+  for (const contract of contracts) {
+    const number = contract.property_number;
+    if (number < 1 || number > properties.length) {
+      throw new AppError(
+        422,
+        'unknown_property',
+        'The contract is for a property that is not on this case.',
+      );
+    }
+
+    const property = properties[number - 1];
+    if (usedNumbers.includes(number)) {
+      throw new AppError(
+        422,
+        'duplicate_property',
+        `More than one contract was found for ${property.proposedAddress}.`,
+      );
+    }
+    usedNumbers.push(number);
+
+    const purchasePrice = contract.purchase_price;
+    if (purchasePrice === null || purchasePrice <= 0) {
+      throw new AppError(
+        422,
+        'no_purchase_price_found',
+        'No purchase price was found in the documents.',
+      );
+    }
+
+    let depositGiven = 0;
+    for (const deposit of contract.deposits) {
+      if (deposit < 0) {
+        throw new AppError(
+          422,
+          'invalid_deposit',
+          `Deposit ${deposit} for ${property.proposedAddress} is negative.`,
+        );
+      }
+      depositGiven += deposit;
+    }
+
+    if (depositGiven > purchasePrice) {
+      throw new AppError(
+        422,
+        'invalid_deposit',
+        `Deposit ${depositGiven} for ${property.proposedAddress} is more than the purchase price ${purchasePrice}.`,
+      );
+    }
+
+    updates.push({ propertyId: property.propertyId, purchasePrice, depositGiven });
+  }
+
+  return updates;
+}
+
+export class CpsExtractor implements Extractor<Property[]> {
+  fieldName = 'cps';
+
+  private ai: AiClient | null;
+  private extractRepository: ExtractRepository;
+  private propertyRepository: PropertyRepository;
+
+  constructor(
+    ai: AiClient | null,
+    extractRepository: ExtractRepository,
+    propertyRepository: PropertyRepository,
+  ) {
+    this.ai = ai;
+    this.extractRepository = extractRepository;
+    this.propertyRepository = propertyRepository;
+  }
+
+  async extract(caseId: string, docs: UploadedDoc[]): Promise<Property[]> {
+    const caseRow = await this.extractRepository.findCase(caseId);
+    if (!caseRow) throw caseNotFound();
+
+    if (docs.length === 0) {
+      throw new AppError(400, 'no_files', 'No files were uploaded.');
+    }
+
+    if (!this.ai) {
+      throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
+    }
+
+    const properties = await this.propertyRepository.listByCase(caseId);
+    if (properties.length === 0) {
+      throw new AppError(409, 'no_properties', 'Extract the appraisal for this case first.');
+    }
+
+    const read = await this.readDocuments(docs);
+    const prompt = buildPrompt(properties, read.texts, read.scannedLabels);
+    const contracts = await this.readContracts(
+      this.ai,
+      caseId,
+      prompt,
+      read.merged,
+      read.scannedLabels,
+    );
+
+    const updates = buildUpdates(contracts, properties);
+    for (const update of updates) {
+      await this.propertyRepository.update(update.propertyId, {
+        purchasePrice: update.purchasePrice,
+        depositGiven: update.depositGiven,
+      });
+    }
+    return this.propertyRepository.listByCase(caseId);
+  }
+
+  private async readDocuments(docs: UploadedDoc[]): Promise<ReadDocumentsResult> {
+    const texts: string[] = [];
+    const scannedLabels: string[] = [];
+    const merged = await PDFDocument.create();
+    let pageCount = 0;
+
+    for (let index = 0; index < docs.length; index++) {
+      const result = await this.readDocument(merged, docs[index], index + 1);
+      for (const text of result.texts) texts.push(text);
+      for (const label of result.scannedLabels) scannedLabels.push(label);
+      pageCount += result.pageCount;
+    }
+
+    if (pageCount > MAX_PAGES) {
+      throw new AppError(
+        413,
+        'too_many_pages',
+        `The documents have more than ${MAX_PAGES} pages. Upload fewer files.`,
+      );
+    }
+
+    return { texts, scannedLabels, merged };
+  }
+
+  private async readDocument(
+    merged: PDFDocument,
+    doc: UploadedDoc,
+    docNumber: number,
+  ): Promise<ReadDocumentResult> {
+    if (!isPdf(doc) && !isImage(doc)) throw unsupportedFile(doc.filename);
+
+    if (isImage(doc)) {
+      try {
+        await addFirstPageToPdf(merged, doc);
+      } catch {
+        throw unreadableFile(doc.filename);
+      }
+      return {
+        texts: [],
+        scannedLabels: [`Document ${docNumber} (${doc.filename})`],
+        pageCount: 1,
+      };
+    }
+
+    let pages: string[];
+    try {
+      pages = await getAllPagesText(doc.bytes);
+    } catch {
+      throw unreadableFile(doc.filename);
+    }
+
+    const texts: string[] = [];
+    const scannedLabels: string[] = [];
+
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+      const text = pages[pageIndex];
+      const label = `Document ${docNumber} (${doc.filename}) page ${pageIndex + 1}`;
+
+      if (isTextPage(text)) {
+        texts.push(`${label}:\n${text}`);
+        continue;
+      }
+
+      // A page with no text layer must be sent as an image to the vision call.
+      try {
+        await this.addScannedPage(merged, doc, pageIndex);
+      } catch {
+        throw unreadableFile(doc.filename);
+      }
+      scannedLabels.push(label);
+    }
+
+    return { texts, scannedLabels, pageCount: pages.length };
+  }
+
+  private async addScannedPage(
+    merged: PDFDocument,
+    doc: UploadedDoc,
+    pageIndex: number,
+  ): Promise<void> {
+    try {
+      await addPagesToPdf(merged, doc, [pageIndex]);
+    } catch {
+      // pdf-lib can't parse some PDFs that pdf.js reads; send a rendered page instead.
+      const images = await renderPdfPagesByIndex(doc.bytes, [pageIndex]);
+      for (const image of images) {
+        await addPngPageToPdf(merged, image);
+      }
+    }
+  }
+
+  private async readContracts(
+    ai: AiClient,
+    caseId: string,
+    prompt: string,
+    merged: PDFDocument,
+    scannedLabels: string[],
+  ): Promise<CpsContract[]> {
+    let result: AiResult<z.infer<typeof cpsSchema>>;
+
+    if (scannedLabels.length === 0) {
+      result = await ai.parseText(MODEL, SYSTEM_PROMPT, prompt, cpsSchema);
+    } else {
+      const pdfBytes = await merged.save();
+      if (pdfBytes.length > MAX_AI_FILE_BYTES) {
+        throw new AppError(
+          413,
+          'files_too_large',
+          'The documents are too large to analyse in one request. Upload fewer or smaller files.',
+        );
+      }
+      const file = {
+        bytes: pdfBytes,
+        filename: 'cps-scanned-pages.pdf',
+        mimeType: 'application/pdf',
+      };
+      result = await ai.parseFile(MODEL, SYSTEM_PROMPT, prompt, file, cpsSchema);
+    }
+
+    // Save the cost first: the call is paid even if the result is rejected below.
+    await this.extractRepository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
+    return result.data.contracts;
+  }
+}

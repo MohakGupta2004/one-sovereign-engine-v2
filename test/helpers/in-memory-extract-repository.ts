@@ -18,8 +18,6 @@ export class InMemoryExtractRepository implements ExtractRepository {
       caseName,
       noOfApplicant,
       completionDate: null,
-      purchasePrice: null,
-      depositGiven: null,
       serviceCost: null,
       requestedLoanAmount: null,
       aiCost: new Prisma.Decimal(0),
@@ -46,9 +44,6 @@ export class InMemoryExtractRepository implements ExtractRepository {
     if (data.caseName !== undefined) row.caseName = data.caseName;
     if (data.noOfApplicant !== undefined) row.noOfApplicant = data.noOfApplicant;
     if (data.completionDate !== undefined) row.completionDate = data.completionDate;
-    if (data.purchasePrice !== undefined)
-      row.purchasePrice = new Prisma.Decimal(data.purchasePrice);
-    if (data.depositGiven !== undefined) row.depositGiven = new Prisma.Decimal(data.depositGiven);
     if (data.serviceCost !== undefined) row.serviceCost = new Prisma.Decimal(data.serviceCost);
     if (data.requestedLoanAmount !== undefined) {
       row.requestedLoanAmount = new Prisma.Decimal(data.requestedLoanAmount);
