@@ -30,6 +30,8 @@ export class PropertyService {
     return this.propertyRepository.create(body.caseId, {
       proposedAddress: body.proposedAddress,
       legalAddress: body.legalAddress,
+      purchasePrice: null,
+      depositGiven: null,
     });
   }
 

@@ -14,6 +14,7 @@ import {
 import {
   ApplicationExtractor,
   AppraisalExtractor,
+  CpsExtractor,
   CreditScoreExtractor,
   PnwExtractor,
 } from './modules/extract/extractors';
@@ -81,6 +82,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
     new ExtractController(new CreditScoreExtractor(ai, extractRepository)),
     new ExtractController(new AppraisalExtractor(ai, extractRepository, propertyRepository)),
+    new ExtractController(new CpsExtractor(ai, extractRepository, propertyRepository)),
   ];
 
   return {

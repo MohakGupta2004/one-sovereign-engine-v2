@@ -1,7 +1,12 @@
-import type { PrismaClient, Property } from '../../generated/prisma/client';
+import type { Prisma, PrismaClient, Property } from '../../generated/prisma/client';
 import type { UpdatePropertyData } from './extract.schemas';
 
-export type NewProperty = { proposedAddress: string; legalAddress: string | null };
+export type NewProperty = {
+  proposedAddress: string;
+  legalAddress: string | null;
+  purchasePrice: Prisma.Decimal | null;
+  depositGiven: Prisma.Decimal | null;
+};
 
 // Services depend on this type, so tests can pass an in-memory fake.
 export type PropertyRepository = {
@@ -38,6 +43,8 @@ export class PrismaPropertyRepository implements PropertyRepository {
         caseId,
         proposedAddress: data.proposedAddress,
         legalAddress: data.legalAddress,
+        purchasePrice: data.purchasePrice,
+        depositGiven: data.depositGiven,
       },
     });
   }
@@ -58,6 +65,8 @@ export class PrismaPropertyRepository implements PropertyRepository {
           caseId,
           proposedAddress: row.proposedAddress,
           legalAddress: row.legalAddress,
+          purchasePrice: row.purchasePrice,
+          depositGiven: row.depositGiven,
         })),
       }),
     ]);

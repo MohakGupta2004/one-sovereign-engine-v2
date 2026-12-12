@@ -18,8 +18,6 @@ export const updateCaseSchema = z.object({
   caseName: z.string().min(MIN_NAME_LENGTH).optional(),
   noOfApplicant: z.number().int().min(MIN_APPLICANTS).optional(),
   completionDate: z.coerce.date().optional(),
-  purchasePrice: z.number().nonnegative().optional(),
-  depositGiven: z.number().nonnegative().optional(),
   serviceCost: z.number().nonnegative().optional(),
   requestedLoanAmount: z.number().nonnegative().optional(),
 });
@@ -54,6 +52,8 @@ export const createPropertySchema = z.object({
 export const updatePropertySchema = z.object({
   proposedAddress: z.string().min(MIN_NAME_LENGTH).optional(),
   legalAddress: z.string().nullable().optional(),
+  purchasePrice: z.number().nonnegative().nullable().optional(),
+  depositGiven: z.number().nonnegative().nullable().optional(),
 });
 
 export type CaseUpdateData = z.infer<typeof updateCaseSchema>;

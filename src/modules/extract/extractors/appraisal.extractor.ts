@@ -208,7 +208,25 @@ function buildProperties(entries: AppraisalEntry[]): NewProperty[] {
     rows.push({
       proposedAddress,
       legalAddress: buildLegalAddress(entry.legal_description, entry.pid),
+      purchasePrice: null,
+      depositGiven: null,
     });
+  }
+
+  return rows;
+}
+
+// replaceForCase deletes the rows, so copy the CPS values of properties that keep the same address.
+function keepPurchaseValues(rows: NewProperty[], existing: Property[]): NewProperty[] {
+  for (const row of rows) {
+    const address = row.proposedAddress.trim().toLowerCase();
+
+    for (const old of existing) {
+      if (old.proposedAddress.trim().toLowerCase() !== address) continue;
+      row.purchasePrice = old.purchasePrice;
+      row.depositGiven = old.depositGiven;
+      break;
+    }
   }
 
   return rows;
@@ -255,7 +273,8 @@ export class AppraisalExtractor implements Extractor<Property[]> {
     // Save the cost first: the call is paid even if the result is rejected below.
     await this.extractRepository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
 
-    const rows = buildProperties(result.data.properties);
+    const existing = await this.propertyRepository.listByCase(caseId);
+    const rows = keepPurchaseValues(buildProperties(result.data.properties), existing);
     if (rows.length === 0) {
       throw new AppError(
         422,

@@ -1,9 +1,11 @@
+import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'bun:test';
 import { PDFDocument } from 'pdf-lib';
 import request from 'supertest';
 
 import type { AiClient } from '../src/ai/openai-client';
-import { createTestApp } from './helpers/test-app';
+import { Prisma } from '../src/generated/prisma/client';
+import { InMemoryPropertyRepository, createTestApp } from './helpers/test-app';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
@@ -11,11 +13,20 @@ const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 const APPLICANTS_PDF_TEXT =
   'Applicant one is John Smith and applicant two is Jane Smith. This first page has enough text.';
 
+// Over 300 characters, so the CPS extractor treats the page as text.
+const CPS_PDF_TEXT =
+  'This contract of purchase and sale covers the property at 123 Main Street. '.repeat(5);
+
+// A scanned page signed online: the only text layer is the e-signature stamp.
+const SIGNATURE_STAMP_TEXT =
+  'Authentisign ID: 9C24FCE4-FF91-ED11-AC20-0050F2765AB1 Authentisign ID: A731F3E3-1996-ED11-BF7A-0050F2765AB1';
+
 // A PDF with a real text layer, so the extractor reads it instead of using vision.
 async function createTextPdf(text: string) {
   const document = await PDFDocument.create();
   const page = document.addPage();
-  page.drawText(text, { x: 50, y: 700 });
+  // Wrap long text: pdf.js drops text that runs off the page.
+  page.drawText(text, { x: 50, y: 700, size: 12, maxWidth: 500, lineHeight: 14 });
   const bytes = await document.save();
   return Buffer.from(bytes);
 }
@@ -38,6 +49,76 @@ async function createCase(app: ReturnType<typeof createTestApp>, noOfApplicant: 
     .post('/api/v1/extract/cases')
     .send({ caseName: 'Smith purchase', noOfApplicant });
   return response.body.caseId as string;
+}
+
+type CpsContract = {
+  property_number: number;
+  purchase_price: number | null;
+  deposits: number[];
+};
+
+// Records which AI method was called, so tests can check the text or vision path.
+function fakeCpsAi(contracts: CpsContract[]) {
+  const calls: string[] = [];
+  const result = {
+    data: { contracts },
+    usage: { input_tokens: 1000, output_tokens: 100 },
+  };
+  const methods = {
+    parseText: async () => {
+      calls.push('parseText');
+      return result;
+    },
+    parseImages: async () => {
+      calls.push('parseImages');
+      return result;
+    },
+    parseFile: async () => {
+      calls.push('parseFile');
+      return result;
+    },
+  };
+  return { ai: methods as unknown as AiClient, calls };
+}
+
+function fakeAppraisalAi(
+  properties: {
+    proposed_address: string | null;
+    legal_description: string | null;
+    pid: string | null;
+  }[],
+): AiClient {
+  const result = {
+    data: { properties },
+    usage: { input_tokens: 1000, output_tokens: 100 },
+  };
+  const methods = {
+    parseText: async () => result,
+    parseImages: async () => result,
+    parseFile: async () => result,
+  };
+  return methods as unknown as AiClient;
+}
+
+async function seedProperty(
+  repository: InMemoryPropertyRepository,
+  caseId: string,
+  proposedAddress: string,
+  purchasePrice: number | null = null,
+  depositGiven: number | null = null,
+) {
+  let price: Prisma.Decimal | null = null;
+  if (purchasePrice !== null) price = new Prisma.Decimal(purchasePrice);
+
+  let deposit: Prisma.Decimal | null = null;
+  if (depositGiven !== null) deposit = new Prisma.Decimal(depositGiven);
+
+  return repository.create(caseId, {
+    proposedAddress,
+    legalAddress: null,
+    purchasePrice: price,
+    depositGiven: deposit,
+  });
 }
 
 describe('extract cases', () => {
@@ -81,8 +162,6 @@ describe('extract cases', () => {
       caseName: 'New name',
       noOfApplicant: 3,
       completionDate: '2027-01-02',
-      purchasePrice: 500000,
-      depositGiven: 50000,
       serviceCost: 1500,
       requestedLoanAmount: 450000,
     });
@@ -90,7 +169,6 @@ describe('extract cases', () => {
     expect(response.status).toBe(200);
     expect(response.body.caseName).toBe('New name');
     expect(response.body.noOfApplicant).toBe(3);
-    expect(Number(response.body.purchasePrice)).toBe(500000);
     expect(response.body.completionDate).toBeTruthy();
   });
 
@@ -288,5 +366,149 @@ describe('extract applications', () => {
     const response = await request(createTestApp()).get('/api/v1/extract/applications');
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('invalid_id');
+  });
+});
+
+describe('extract cps', () => {
+  it('extracts a text CPS and saves the purchase price and deposits', async () => {
+    const { ai, calls } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [20000, 20000] },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    expect(calls).toEqual(['parseText']);
+    expect(response.body).toHaveLength(1);
+    expect(Number(response.body[0].purchasePrice)).toBe(800000);
+    expect(Number(response.body[0].depositGiven)).toBe(40000);
+
+    const cost = await request(app).get(`/api/v1/extract/cases/${caseId}/ai-cost`);
+    expect(cost.status).toBe(200);
+    expect(Number(cost.body.aiCost)).toBeGreaterThan(0);
+  });
+
+  it('sends a PNG image to the vision model', async () => {
+    const { ai, calls } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [40000] },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const png = await createCanvas(10, 10).encode('png');
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', png, { filename: 'cps.png', contentType: 'image/png' });
+
+    expect(response.status).toBe(201);
+    expect(calls).toEqual(['parseFile']);
+  });
+
+  it('sends a scanned page with only a signature stamp to the vision model', async () => {
+    const { ai, calls } = fakeCpsAi([
+      { property_number: 1, purchase_price: 800000, deposits: [40000] },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(SIGNATURE_STAMP_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    expect(calls).toEqual(['parseFile']);
+  });
+
+  it('rejects a case with no properties', async () => {
+    const { ai } = fakeCpsAi([]);
+    const app = createTestApp({ ai });
+    const caseId = await createCase(app, 1);
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('no_properties');
+    expect(response.body.error.message).toBe('Extract the appraisal for this case first.');
+  });
+
+  it('rejects a deposit bigger than the price and saves nothing', async () => {
+    const { ai } = fakeCpsAi([{ property_number: 1, purchase_price: 500000, deposits: [600000] }]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe('invalid_deposit');
+
+    const rows = await propertyRepository.listByCase(caseId);
+    expect(rows[0].purchasePrice).toBeNull();
+    expect(rows[0].depositGiven).toBeNull();
+  });
+
+  it('rejects an upload with no files', async () => {
+    const { ai } = fakeCpsAi([]);
+    const app = createTestApp({ ai });
+    const caseId = await createCase(app, 1);
+
+    const response = await request(app).post(`/api/v1/extract/cps?case_id=${caseId}`);
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('no_files');
+  });
+});
+
+describe('extract properties', () => {
+  it('keeps the purchase values when the appraisal is uploaded again', async () => {
+    const ai = fakeAppraisalAi([
+      { proposed_address: '123 Main Street', legal_description: null, pid: null },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street', 800000, 40000);
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    expect(Number(response.body[0].purchasePrice)).toBe(800000);
+    expect(Number(response.body[0].depositGiven)).toBe(40000);
+  });
+
+  it('updates the purchase price and deposit on a property', async () => {
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    const property = await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const response = await request(app)
+      .patch(`/api/v1/extract/properties/${property.propertyId}`)
+      .send({ purchasePrice: 500000, depositGiven: 50000 });
+
+    expect(response.status).toBe(200);
+    expect(Number(response.body.purchasePrice)).toBe(500000);
+    expect(Number(response.body.depositGiven)).toBe(50000);
   });
 });
