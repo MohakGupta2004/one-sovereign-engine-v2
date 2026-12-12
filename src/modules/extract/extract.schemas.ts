@@ -25,6 +25,7 @@ export const updateCaseSchema = z.object({
 export const updateApplicationSchema = z.object({
   name: z.string().min(MIN_NAME_LENGTH).optional(),
   annualIncome: z.number().optional(),
+  taxYear: z.number().int().optional(),
   creditScore: z.number().int().min(MIN_CREDIT_SCORE).max(MAX_CREDIT_SCORE).optional(),
 });
 

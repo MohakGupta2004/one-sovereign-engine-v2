@@ -28,6 +28,8 @@ model Application {
   name          String
   creditScore   Int?     @map("credit_score")
   annualIncome  Decimal? @map("annual_income") @db.Decimal(14, 2)
+  // Tax year of the T1/NOA the annual income was read from.
+  taxYear       Int?     @map("tax_year")
   caseId        String   @map("case_id") @db.Uuid
 
   case                Case               @relation(fields: [caseId], references: [caseId])
@@ -56,7 +58,8 @@ model FinancialRecord {
 
 model ApplicantMapping {
   primaryApplicantId   String @map("primary_applicant_id") @db.Uuid
-  secondaryApplicantId String @map("secondary_applicant_id") @db.Uuid
+  // One person can be the secondary of only one primary, so income is never added twice.
+  secondaryApplicantId String @unique @map("secondary_applicant_id") @db.Uuid
 
   primaryApplicant   Application @relation("PrimaryApplicant", fields: [primaryApplicantId], references: [applicationId], onDelete: Cascade)
   secondaryApplicant Application @relation("SecondaryApplicant", fields: [secondaryApplicantId], references: [applicationId], onDelete: Cascade)
