@@ -11,3 +11,7 @@ export function applicationNotFound() {
 export function financialRecordNotFound() {
   return new AppError(404, 'financial_record_not_found', 'Financial record not found.');
 }
+
+export function propertyNotFound() {
+  return new AppError(404, 'property_not_found', 'Property not found.');
+}

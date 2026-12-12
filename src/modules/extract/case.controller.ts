@@ -30,6 +30,12 @@ export class CaseController {
     res.json(row);
   };
 
+  getAiCost = async (req: Request, res: Response) => {
+    const caseId = parseId(req.params.caseId, 'caseId');
+    const result = await this.caseService.getAiCost(caseId);
+    res.json(result);
+  };
+
   updateCase = async (req: Request, res: Response) => {
     const caseId = parseId(req.params.caseId, 'caseId');
     const body = parseBody(updateCaseSchema, req.body);

@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
+import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Application } from '../../../generated/prisma/client';
@@ -13,6 +14,7 @@ import type {
 } from '../financial-record.repository';
 import { containsId, matchApplicant } from './applicant-matcher';
 import {
+  MAX_AI_FILE_BYTES,
   type UploadedDoc,
   addFirstPageToPdf,
   addPagesToPdf,
@@ -26,8 +28,6 @@ import {
 import type { Extractor } from './extractor';
 
 const MODEL = 'gpt-5.4-mini';
-// OpenAI rejects a request file larger than this.
-const MAX_AI_FILE_BYTES = 50 * 1024 * 1024;
 
 const SYSTEM_PROMPT = `You read Personal Net Worth (PNW) statements for a mortgage case.
 The uploaded files can cover several people. Each statement has one total net worth figure.
@@ -122,7 +122,7 @@ export class PnwExtractor implements Extractor<FinancialRecordView[]> {
 
     const read = await this.readDocuments(docs);
     const prompt = buildPrompt(applicants, read.texts, read.pageLabels);
-    const statements = await this.readStatements(this.ai, prompt, read.pdfBytes);
+    const statements = await this.readStatements(this.ai, caseId, prompt, read.pdfBytes);
 
     if (statements.length === 0) {
       throw new AppError(422, 'no_net_worth_found', 'No net worth was found in the documents.');
@@ -203,11 +203,14 @@ export class PnwExtractor implements Extractor<FinancialRecordView[]> {
 
   private async readStatements(
     ai: AiClient,
+    caseId: string,
     prompt: string,
     pdfBytes: Uint8Array,
   ): Promise<PnwStatement[]> {
     const file = { bytes: pdfBytes, filename: 'pnw-documents.pdf', mimeType: 'application/pdf' };
     const result = await ai.parseFile(MODEL, SYSTEM_PROMPT, prompt, file, pnwSchema);
+    // Save the cost first: the call is paid even if the result is rejected below.
+    await this.extractRepository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
     return result.data.statements;
   }
 

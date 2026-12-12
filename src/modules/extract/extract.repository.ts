@@ -17,6 +17,7 @@ export type ExtractRepository = {
   updateApplication(applicationId: string, data: ApplicationUpdateData): Promise<Application>;
   deleteApplication(applicationId: string): Promise<void>;
   updateCreditScores(updates: CreditScoreUpdate[]): Promise<void>;
+  addCaseCost(caseId: string, cost: number): Promise<void>;
 };
 
 export class PrismaExtractRepository implements ExtractRepository {
@@ -91,5 +92,10 @@ export class PrismaExtractRepository implements ExtractRepository {
       );
     }
     await this.prisma.$transaction(operations);
+  }
+
+  // increment is atomic, so parallel API calls on one case don't lose cost.
+  async addCaseCost(caseId: string, cost: number) {
+    await this.prisma.case.update({ where: { caseId }, data: { aiCost: { increment: cost } } });
   }
 }

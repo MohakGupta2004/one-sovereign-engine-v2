@@ -6,6 +6,9 @@ import { AppError } from '../../../errors/app-error';
 
 export type UploadedDoc = { filename: string; mimeType: string; bytes: Uint8Array };
 
+// OpenAI rejects a request file larger than this.
+export const MAX_AI_FILE_BYTES = 50 * 1024 * 1024;
+
 // A page with fewer characters than this is treated as scanned (no text layer).
 const MIN_TEXT_LENGTH = 50;
 const RENDER_SCALE = 2;
@@ -91,9 +94,7 @@ export async function addFirstPageToPdf(target: PDFDocument, doc: UploadedDoc): 
   }
 
   if (doc.mimeType === 'image/png') {
-    const image = await target.embedPng(doc.bytes);
-    const page = target.addPage([image.width, image.height]);
-    page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+    await addPngPageToPdf(target, doc.bytes);
     return;
   }
 
@@ -117,13 +118,25 @@ export async function addPagesToPdf(
   }
 }
 
-// Every page of a PDF as a PNG. Used when the text layer can't be trusted.
-export async function renderPdfPagesToPng(bytes: Uint8Array): Promise<Uint8Array[]> {
+// Adds a PNG image as a page of `target`.
+export async function addPngPageToPdf(target: PDFDocument, png: Uint8Array): Promise<void> {
+  const image = await target.embedPng(png);
+  const page = target.addPage([image.width, image.height]);
+  page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+}
+
+// The given pages (index 0 is page 1) of a PDF as PNGs, rendered by pdf.js.
+export async function renderPdfPagesByIndex(
+  bytes: Uint8Array,
+  pageIndexes: number[],
+): Promise<Uint8Array[]> {
   // pdf.js takes ownership of the bytes, so give it a copy.
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
 
   const images: Uint8Array[] = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+  for (const pageIndex of pageIndexes) {
+    // pdf.js page numbers start at 1.
+    const pageNumber = pageIndex + 1;
     const image = await renderPageAsImage(pdf, pageNumber, {
       scale: RENDER_SCALE,
       canvasImport: () => import('@napi-rs/canvas'),
@@ -131,6 +144,16 @@ export async function renderPdfPagesToPng(bytes: Uint8Array): Promise<Uint8Array
     images.push(image);
   }
   return images;
+}
+
+// Every page of a PDF as a PNG. Used when the text layer can't be trusted.
+export async function renderPdfPagesToPng(bytes: Uint8Array): Promise<Uint8Array[]> {
+  // pdf.js takes ownership of the bytes, so give it a copy.
+  const pdf = await getDocumentProxy(new Uint8Array(bytes));
+
+  const pageIndexes: number[] = [];
+  for (let index = 0; index < pdf.numPages; index++) pageIndexes.push(index);
+  return renderPdfPagesByIndex(bytes, pageIndexes);
 }
 
 // PNG and JPEG uploads as PNG bytes (parseImages only sends PNG).

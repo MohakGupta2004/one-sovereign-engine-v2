@@ -45,10 +45,23 @@ export const updateFinancialRecordSchema = z.object({
   secondaryApplicantIds: z.array(z.uuid()).optional(),
 });
 
+export const createPropertySchema = z.object({
+  caseId: z.uuid(),
+  proposedAddress: z.string().min(MIN_NAME_LENGTH),
+  legalAddress: z.string().nullable().default(null),
+});
+
+export const updatePropertySchema = z.object({
+  proposedAddress: z.string().min(MIN_NAME_LENGTH).optional(),
+  legalAddress: z.string().nullable().optional(),
+});
+
 export type CaseUpdateData = z.infer<typeof updateCaseSchema>;
 export type ApplicationUpdateData = z.infer<typeof updateApplicationSchema>;
 export type CreateFinancialRecordData = z.infer<typeof createFinancialRecordSchema>;
 export type UpdateFinancialRecordData = z.infer<typeof updateFinancialRecordSchema>;
+export type CreatePropertyData = z.infer<typeof createPropertySchema>;
+export type UpdatePropertyData = z.infer<typeof updatePropertySchema>;
 
 const idSchema = z.uuid();
 
