@@ -8,6 +8,7 @@ import { pinoHttp } from 'pino-http';
 import type { Container } from './container';
 import { errorHandler, notFound } from './middleware/error-handler';
 import { extractRoutes } from './modules/extract/extract.routes';
+import { summaryRoutes } from './modules/summary/summary.routes';
 
 export function createApp(container: Container) {
   const app = express();
@@ -45,6 +46,7 @@ export function createApp(container: Container) {
       container.extractControllers,
     ),
   );
+  app.use('/api/v1/executive-summary', summaryRoutes(container.summaryController));
 
   app.use(notFound);
   app.use(errorHandler);

@@ -31,6 +31,8 @@ import {
   type PropertyRepository,
 } from './modules/extract/property.repository';
 import { PropertyService } from './modules/extract/property.service';
+import { SummaryController } from './modules/summary/summary.controller';
+import { SummaryService } from './modules/summary/summary.service';
 
 // Tests pass in-memory repositories and fake AI clients here instead of the real ones.
 export type Overrides = {
@@ -78,6 +80,13 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   const financialRecordController = new FinancialRecordController(financialRecordService);
   const propertyController = new PropertyController(propertyService);
 
+  const summaryService = new SummaryService(
+    extractRepository,
+    financialRecordRepository,
+    propertyRepository,
+  );
+  const summaryController = new SummaryController(summaryService);
+
   const extractControllers = [
     new ExtractController(new ApplicationExtractor(ai, extractRepository)),
     new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
@@ -96,6 +105,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     applicationController,
     financialRecordController,
     propertyController,
+    summaryController,
     extractControllers,
   };
 }
