@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import request from 'supertest';
 
 import { Prisma } from '../src/generated/prisma/client';
+import type { NewApplication } from '../src/modules/extract/extract.repository';
 import type { FinancialRecordView } from '../src/modules/extract/financial-record.repository';
 import {
   InMemoryExtractRepository,
@@ -27,6 +28,12 @@ function buildRecord(
   };
 }
 
+function buildApplications(names: string[]): NewApplication[] {
+  const applicants: NewApplication[] = [];
+  for (const name of names) applicants.push({ name, assignmentRole: null });
+  return applicants;
+}
+
 describe('executive summary', () => {
   it('rejects an invalid id and returns 404 for a missing case', async () => {
     const app = createTestApp();
@@ -43,7 +50,7 @@ describe('executive summary', () => {
   it('returns empty arrays for a case with no applicants or properties', async () => {
     const extract = new InMemoryExtractRepository();
     const app = createTestApp({ extract });
-    const caseRow = await extract.createCase('Smith purchase', 1);
+    const caseRow = await extract.createCase({ caseName: 'Smith purchase', noOfApplicant: 1 });
 
     const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
 
@@ -57,11 +64,11 @@ describe('executive summary', () => {
     const extract = new InMemoryExtractRepository();
     const financialRecord = new InMemoryFinancialRecordRepository();
     const app = createTestApp({ extract, financialRecord });
-    const caseRow = await extract.createCase('Smith purchase', 2);
-    const applications = await extract.createApplications(caseRow.caseId, [
-      'John Smith',
-      'Jane Smith',
-    ]);
+    const caseRow = await extract.createCase({ caseName: 'Smith purchase', noOfApplicant: 2 });
+    const applications = await extract.createApplications(
+      caseRow.caseId,
+      buildApplications(['John Smith', 'Jane Smith']),
+    );
     const primary = applications[0];
     const secondary = applications[1];
 
@@ -99,8 +106,11 @@ describe('executive summary', () => {
   it('uses the own income for an individual with no record', async () => {
     const extract = new InMemoryExtractRepository();
     const app = createTestApp({ extract });
-    const caseRow = await extract.createCase('Solo purchase', 1);
-    const applications = await extract.createApplications(caseRow.caseId, ['Ann Lee']);
+    const caseRow = await extract.createCase({ caseName: 'Solo purchase', noOfApplicant: 1 });
+    const applications = await extract.createApplications(
+      caseRow.caseId,
+      buildApplications(['Ann Lee']),
+    );
     const application = applications[0];
 
     await extract.updateAnnualIncomes([
@@ -111,8 +121,30 @@ describe('executive summary', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.applicants[0].role).toBe('INDIVIDUAL');
+    expect(response.body.applicants[0].assignmentRole).toBeNull();
     expect(response.body.applicants[0].financialRecord).toBeNull();
     expect(response.body.applicants[0].combinedAnnualIncome).toBe('75000');
+  });
+
+  it('includes the assignment role of each applicant', async () => {
+    const extract = new InMemoryExtractRepository();
+    const app = createTestApp({ extract });
+    const caseRow = await extract.createCase({
+      caseName: 'Assignment purchase',
+      noOfApplicant: 2,
+      dealType: 'HOUSE',
+      purchaseType: 'ASSIGNMENT',
+    });
+    await extract.createApplications(caseRow.caseId, [
+      { name: 'John Smith', assignmentRole: 'ASSIGNOR' },
+      { name: 'Jane Doe', assignmentRole: 'ASSIGNEE' },
+    ]);
+
+    const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.applicants[0].assignmentRole).toBe('ASSIGNOR');
+    expect(response.body.applicants[1].assignmentRole).toBe('ASSIGNEE');
   });
 
   it('skips null incomes and returns null when the whole group has none', async () => {
@@ -120,11 +152,11 @@ describe('executive summary', () => {
     const financialRecord = new InMemoryFinancialRecordRepository();
     const app = createTestApp({ extract, financialRecord });
 
-    const firstCase = await extract.createCase('With income', 2);
-    const firstApplications = await extract.createApplications(firstCase.caseId, [
-      'Ann Lee',
-      'Ben Lee',
-    ]);
+    const firstCase = await extract.createCase({ caseName: 'With income', noOfApplicant: 2 });
+    const firstApplications = await extract.createApplications(
+      firstCase.caseId,
+      buildApplications(['Ann Lee', 'Ben Lee']),
+    );
     await extract.updateAnnualIncomes([
       { applicationId: firstApplications[1].applicationId, annualIncome: 60000, taxYear: 2024 },
     ]);
@@ -138,11 +170,11 @@ describe('executive summary', () => {
       ]),
     );
 
-    const secondCase = await extract.createCase('No income', 2);
-    const secondApplications = await extract.createApplications(secondCase.caseId, [
-      'Cara Wu',
-      'Dan Wu',
-    ]);
+    const secondCase = await extract.createCase({ caseName: 'No income', noOfApplicant: 2 });
+    const secondApplications = await extract.createApplications(
+      secondCase.caseId,
+      buildApplications(['Cara Wu', 'Dan Wu']),
+    );
     financialRecord.add(
       secondCase.caseId,
       buildRecord(secondApplications[0].applicationId, secondApplications[0].name, [
@@ -165,21 +197,23 @@ describe('executive summary', () => {
     const property = new InMemoryPropertyRepository();
     const app = createTestApp({ extract, property });
 
-    const firstCase = await extract.createCase('First purchase', 1);
-    await extract.createApplications(firstCase.caseId, ['Ann Lee']);
+    const firstCase = await extract.createCase({ caseName: 'First purchase', noOfApplicant: 1 });
+    await extract.createApplications(firstCase.caseId, buildApplications(['Ann Lee']));
     await property.create(firstCase.caseId, {
       proposedAddress: '123 Main Street',
       legalAddress: null,
       purchasePrice: new Prisma.Decimal(800000),
       depositGiven: new Prisma.Decimal(40000),
+      appraisedValue: null,
     });
 
-    const secondCase = await extract.createCase('Second purchase', 1);
+    const secondCase = await extract.createCase({ caseName: 'Second purchase', noOfApplicant: 1 });
     await property.create(secondCase.caseId, {
       proposedAddress: '456 Oak Avenue',
       legalAddress: null,
       purchasePrice: null,
       depositGiven: null,
+      appraisedValue: null,
     });
 
     const response = await request(app).get(`/api/v1/executive-summary/${firstCase.caseId}`);

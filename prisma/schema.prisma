@@ -7,15 +7,33 @@ datasource db {
   provider = "postgresql"
 }
 
+enum DealType {
+  LAND
+  HOUSE
+}
+
+enum TransactionType {
+  PURCHASE
+  REFINANCE
+}
+
+enum PurchaseType {
+  INDIVIDUAL
+  ASSIGNMENT
+}
+
 model Case {
-  caseId              String    @id @default(uuid(7)) @map("case_id") @db.Uuid
-  caseName            String    @map("case_name")
-  noOfApplicant       Int       @map("no_of_applicant")
-  completionDate      DateTime? @map("completion_date")
-  serviceCost         Decimal?  @map("service_cost") @db.Decimal(12, 2)
-  requestedLoanAmount Decimal?  @map("requested_loan_amount") @db.Decimal(12, 2)
+  caseId              String          @id @default(uuid(7)) @map("case_id") @db.Uuid
+  caseName            String          @map("case_name")
+  noOfApplicant       Int             @map("no_of_applicant")
+  dealType            DealType        @default(LAND) @map("deal_type")
+  transactionType     TransactionType @default(PURCHASE) @map("transaction_type")
+  purchaseType        PurchaseType    @default(INDIVIDUAL) @map("purchase_type")
+  completionDate      DateTime?       @map("completion_date")
+  serviceCost         Decimal?        @map("service_cost") @db.Decimal(12, 2)
+  requestedLoanAmount Decimal?        @map("requested_loan_amount") @db.Decimal(12, 2)
   // Total USD spent on AI calls for this case (all extraction APIs added together).
-  aiCost              Decimal   @default(0) @map("ai_cost") @db.Decimal(12, 6)
+  aiCost              Decimal         @default(0) @map("ai_cost") @db.Decimal(12, 6)
 
   applications Application[]
   properties   Property[]
@@ -23,14 +41,21 @@ model Case {
   @@map("case")
 }
 
+enum AssignmentRole {
+  ASSIGNOR
+  ASSIGNEE
+}
+
 model Application {
-  applicationId String   @id @default(uuid(7)) @map("application_id") @db.Uuid
-  name          String
-  creditScore   Int?     @map("credit_score")
-  annualIncome  Decimal? @map("annual_income") @db.Decimal(14, 2)
+  applicationId  String          @id @default(uuid(7)) @map("application_id") @db.Uuid
+  name           String
+  creditScore    Int?            @map("credit_score")
+  annualIncome   Decimal?        @map("annual_income") @db.Decimal(14, 2)
   // Tax year of the T1/NOA the annual income was read from.
-  taxYear       Int?     @map("tax_year")
-  caseId        String   @map("case_id") @db.Uuid
+  taxYear        Int?            @map("tax_year")
+  // Null unless the case is an ASSIGNMENT.
+  assignmentRole AssignmentRole? @map("assignment_role")
+  caseId         String          @map("case_id") @db.Uuid
 
   case                Case               @relation(fields: [caseId], references: [caseId])
   financialRecord     FinancialRecord?
@@ -74,6 +99,8 @@ model Property {
   legalAddress    String?  @map("legal_address")
   purchasePrice   Decimal? @map("purchase_price") @db.Decimal(12, 2)
   depositGiven    Decimal? @map("deposite_given") @db.Decimal(12, 2)
+  // Market value from the appraisal report.
+  appraisedValue  Decimal? @map("appraised_value") @db.Decimal(12, 2)
 
   caseId String @map("case_id") @db.Uuid
 

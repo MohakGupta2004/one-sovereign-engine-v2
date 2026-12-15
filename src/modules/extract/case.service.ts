@@ -1,6 +1,6 @@
 import { caseNotFound } from './extract.errors';
 import type { ExtractRepository } from './extract.repository';
-import type { CaseUpdateData } from './extract.schemas';
+import type { CaseUpdateData, CreateCaseData } from './extract.schemas';
 
 export class CaseService {
   private repository: ExtractRepository;
@@ -9,8 +9,8 @@ export class CaseService {
     this.repository = repository;
   }
 
-  createCase(caseName: string, noOfApplicant: number) {
-    return this.repository.createCase(caseName, noOfApplicant);
+  createCase(data: CreateCaseData) {
+    return this.repository.createCase(data);
   }
 
   listCases() {

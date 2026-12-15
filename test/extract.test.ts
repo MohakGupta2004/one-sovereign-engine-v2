@@ -4,7 +4,12 @@ import { PDFDocument } from 'pdf-lib';
 import request from 'supertest';
 
 import type { AiClient } from '../src/ai/openai-client';
-import { Prisma } from '../src/generated/prisma/client';
+import {
+  type DealType,
+  Prisma,
+  type PurchaseType,
+  type TransactionType,
+} from '../src/generated/prisma/client';
 import { InMemoryPropertyRepository, createTestApp } from './helpers/test-app';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,9 +36,12 @@ async function createTextPdf(text: string) {
   return Buffer.from(bytes);
 }
 
-function fakeAi(names: string[]): AiClient {
+type FakeApplicant = { name: string; role?: 'ASSIGNOR' | 'ASSIGNEE' };
+
+// The application extractor reads every uploaded form in one AI call.
+function fakeApplicantsAi(applicants: FakeApplicant[]): AiClient {
   const result = {
-    data: { applicants: names.map((name) => ({ name })) },
+    data: { applicants },
     usage: { input_tokens: 0, output_tokens: 0 },
   };
   const methods = {
@@ -44,10 +52,18 @@ function fakeAi(names: string[]): AiClient {
   return methods as unknown as AiClient;
 }
 
-async function createCase(app: ReturnType<typeof createTestApp>, noOfApplicant: number) {
+async function createCase(
+  app: ReturnType<typeof createTestApp>,
+  noOfApplicant: number,
+  options: {
+    dealType?: DealType;
+    transactionType?: TransactionType;
+    purchaseType?: PurchaseType;
+  } = {},
+) {
   const response = await request(app)
     .post('/api/v1/extract/cases')
-    .send({ caseName: 'Smith purchase', noOfApplicant });
+    .send({ caseName: 'Smith purchase', noOfApplicant, ...options });
   return response.body.caseId as string;
 }
 
@@ -87,6 +103,7 @@ function fakeAppraisalAi(
     proposed_address: string | null;
     legal_description: string | null;
     pid: string | null;
+    appraised_value: number | null;
   }[],
 ): AiClient {
   const result = {
@@ -119,6 +136,7 @@ async function seedProperty(
     legalAddress: null,
     purchasePrice: price,
     depositGiven: deposit,
+    appraisedValue: null,
   });
 }
 
@@ -130,6 +148,31 @@ describe('extract cases', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.caseId).toMatch(UUID_PATTERN);
+  });
+
+  it('saves the deal type and defaults a case to a land purchase', async () => {
+    const app = createTestApp();
+
+    const house = await request(app).post('/api/v1/extract/cases').send({
+      caseName: 'House assignment',
+      noOfApplicant: 2,
+      dealType: 'HOUSE',
+      purchaseType: 'ASSIGNMENT',
+    });
+    expect(house.status).toBe(201);
+
+    const houseRow = await request(app).get(`/api/v1/extract/cases/${house.body.caseId}`);
+    expect(houseRow.body.dealType).toBe('HOUSE');
+    expect(houseRow.body.purchaseType).toBe('ASSIGNMENT');
+
+    const plain = await request(app)
+      .post('/api/v1/extract/cases')
+      .send({ caseName: 'Land purchase', noOfApplicant: 1 });
+
+    const plainRow = await request(app).get(`/api/v1/extract/cases/${plain.body.caseId}`);
+    expect(plainRow.body.dealType).toBe('LAND');
+    expect(plainRow.body.transactionType).toBe('PURCHASE');
+    expect(plainRow.body.purchaseType).toBe('INDIVIDUAL');
   });
 
   it('rejects an invalid create body', async () => {
@@ -174,13 +217,9 @@ describe('extract cases', () => {
   });
 
   it('deletes a case and its applications', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
+    const app = createTestApp({ ai: fakeApplicantsAi([{ name: 'John Smith' }]) });
     const caseId = await createCase(app, 1);
-
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
-    await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    await uploadApplications(app, caseId);
 
     const deleted = await request(app).delete(`/api/v1/extract/cases/${caseId}`);
     expect(deleted.status).toBe(204);
@@ -215,29 +254,40 @@ describe('extract cases', () => {
   });
 });
 
+async function uploadApplications(app: ReturnType<typeof createTestApp>, caseId: string) {
+  const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
+
+  return request(app)
+    .post(`/api/v1/extract/applications?case_id=${caseId}`)
+    .attach('applications', pdf, { filename: 'application.pdf', contentType: 'application/pdf' });
+}
+
+async function listApplications(app: ReturnType<typeof createTestApp>, caseId: string) {
+  return request(app).get(`/api/v1/extract/applications?case_id=${caseId}`);
+}
+
 describe('extract applications', () => {
   it('extracts and saves applicants from an uploaded PDF', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith', 'Jane Smith']) });
+    const app = createTestApp({
+      ai: fakeApplicantsAi([{ name: 'John Smith' }, { name: 'Jane Smith' }]),
+    });
     const caseId = await createCase(app, 2);
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
 
-    const response = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    const response = await uploadApplications(app, caseId);
 
     expect(response.status).toBe(201);
     expect(response.body).toHaveLength(2);
     expect(response.body[0].name).toBe('John Smith');
     expect(response.body[1].name).toBe('Jane Smith');
 
-    const list = await request(app).get(`/api/v1/extract/applications?case_id=${caseId}`);
+    const list = await listApplications(app, caseId);
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(2);
     expect(list.body[0].applicationId < list.body[1].applicationId).toBe(true);
   });
 
   it('accepts the applications[] field name', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
+    const app = createTestApp({ ai: fakeApplicantsAi([{ name: 'John Smith' }]) });
     const caseId = await createCase(app, 1);
     const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
 
@@ -250,41 +300,89 @@ describe('extract applications', () => {
   });
 
   it('saves nothing when the applicant count is wrong', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
+    const app = createTestApp({ ai: fakeApplicantsAi([{ name: 'John Smith' }]) });
     const caseId = await createCase(app, 2);
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
 
-    const response = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    const response = await uploadApplications(app, caseId);
 
     expect(response.status).toBe(422);
     expect(response.body.error.code).toBe('applicant_count_mismatch');
     expect(response.body.error.message).toBe('Expected 2 applicants but found 1 in the documents.');
 
-    const list = await request(app).get(`/api/v1/extract/applications?case_id=${caseId}`);
+    const list = await listApplications(app, caseId);
     expect(list.body).toEqual([]);
   });
 
-  it('rejects a second upload for the same case', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
-    const caseId = await createCase(app, 1);
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
+  it('saves the assignment roles of an assignor and an assignee', async () => {
+    const app = createTestApp({
+      ai: fakeApplicantsAi([
+        { name: 'John Smith', role: 'ASSIGNOR' },
+        { name: 'Jane Doe', role: 'ASSIGNEE' },
+      ]),
+    });
+    const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
 
-    const first = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    const response = await uploadApplications(app, caseId);
+
+    expect(response.status).toBe(201);
+    expect(response.body).toHaveLength(2);
+    expect(response.body[0].assignmentRole).toBe('ASSIGNOR');
+    expect(response.body[1].assignmentRole).toBe('ASSIGNEE');
+  });
+
+  it('rejects an assignment with no assignor', async () => {
+    const app = createTestApp({
+      ai: fakeApplicantsAi([
+        { name: 'Jane Doe', role: 'ASSIGNEE' },
+        { name: 'Mark Lee', role: 'ASSIGNEE' },
+      ]),
+    });
+    const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
+
+    const response = await uploadApplications(app, caseId);
+
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe('assignment_roles_missing');
+
+    const list = await listApplications(app, caseId);
+    expect(list.body).toEqual([]);
+  });
+
+  it('tells the model to skip spouses and partners', async () => {
+    const systemPrompts: string[] = [];
+    const result = {
+      data: { applicants: [{ name: 'John Smith' }] },
+      usage: { input_tokens: 0, output_tokens: 0 },
+    };
+    const ai = {
+      parseText: async (_model: string, systemPrompt: string) => {
+        systemPrompts.push(systemPrompt);
+        return result;
+      },
+    } as unknown as AiClient;
+    const app = createTestApp({ ai });
+    const caseId = await createCase(app, 1);
+
+    await uploadApplications(app, caseId);
+
+    expect(systemPrompts).toHaveLength(1);
+    expect(systemPrompts[0]).toContain('spouse');
+  });
+
+  it('rejects a second upload for the same case', async () => {
+    const app = createTestApp({ ai: fakeApplicantsAi([{ name: 'John Smith' }]) });
+    const caseId = await createCase(app, 1);
+
+    const first = await uploadApplications(app, caseId);
     expect(first.status).toBe(201);
 
-    const second = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'b.pdf', contentType: 'application/pdf' });
+    const second = await uploadApplications(app, caseId);
     expect(second.status).toBe(409);
     expect(second.body.error.code).toBe('applications_exist');
   });
 
   it('rejects an upload with no files', async () => {
-    const app = createTestApp({ ai: fakeAi([]) });
+    const app = createTestApp({ ai: fakeApplicantsAi([]) });
     const caseId = await createCase(app, 1);
 
     const response = await request(app).post(`/api/v1/extract/applications?case_id=${caseId}`);
@@ -295,18 +393,15 @@ describe('extract applications', () => {
   it('returns 503 when AI extraction is not configured', async () => {
     const app = createTestApp();
     const caseId = await createCase(app, 1);
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
 
-    const response = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    const response = await uploadApplications(app, caseId);
 
     expect(response.status).toBe(503);
     expect(response.body.error.code).toBe('ai_unavailable');
   });
 
   it('rejects an unsupported file type', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
+    const app = createTestApp({ ai: fakeApplicantsAi([]) });
     const caseId = await createCase(app, 1);
 
     const response = await request(app)
@@ -321,13 +416,12 @@ describe('extract applications', () => {
   });
 
   it('gets, updates and deletes an application', async () => {
-    const app = createTestApp({ ai: fakeAi(['John Smith']) });
+    const app = createTestApp({
+      ai: fakeApplicantsAi([{ name: 'John Smith' }]),
+    });
     const caseId = await createCase(app, 1);
-    const pdf = await createTextPdf(APPLICANTS_PDF_TEXT);
 
-    const created = await request(app)
-      .post(`/api/v1/extract/applications?case_id=${caseId}`)
-      .attach('applications', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
+    const created = await uploadApplications(app, caseId);
     const applicationId = created.body[0].applicationId;
 
     const got = await request(app).get(`/api/v1/extract/applications/${applicationId}`);
@@ -520,6 +614,21 @@ describe('extract cps', () => {
     expect(response.body.error.message).toBe('Extract the appraisal for this case first.');
   });
 
+  it('rejects a refinance case', async () => {
+    const { ai, calls } = fakeCpsAi([]);
+    const app = createTestApp({ ai });
+    const caseId = await createCase(app, 1, { transactionType: 'REFINANCE' });
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('cps_not_used_for_refinance');
+    expect(calls).toEqual([]);
+  });
+
   it('rejects a deposit bigger than the price and saves nothing', async () => {
     const { ai } = fakeCpsAi([
       { property_number: 1, purchase_price: 500000, deposits: [600000], completion_date: null },
@@ -554,9 +663,14 @@ describe('extract cps', () => {
 });
 
 describe('extract properties', () => {
-  it('keeps the purchase values when the appraisal is uploaded again', async () => {
+  it('saves the appraised value and keeps the purchase values on a second appraisal', async () => {
     const ai = fakeAppraisalAi([
-      { proposed_address: '123 Main Street', legal_description: null, pid: null },
+      {
+        proposed_address: '123 Main Street',
+        legal_description: null,
+        pid: null,
+        appraised_value: 850000,
+      },
     ]);
     const propertyRepository = new InMemoryPropertyRepository();
     const app = createTestApp({ ai, property: propertyRepository });
@@ -564,13 +678,22 @@ describe('extract properties', () => {
     await seedProperty(propertyRepository, caseId, '123 Main Street', 800000, 40000);
 
     const pdf = await createTextPdf(CPS_PDF_TEXT);
-    const response = await request(app)
+    const first = await request(app)
       .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
       .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
 
-    expect(response.status).toBe(201);
-    expect(Number(response.body[0].purchasePrice)).toBe(800000);
-    expect(Number(response.body[0].depositGiven)).toBe(40000);
+    expect(first.status).toBe(201);
+    expect(Number(first.body[0].appraisedValue)).toBe(850000);
+    expect(Number(first.body[0].purchasePrice)).toBe(800000);
+
+    const second = await request(app)
+      .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .attach('appraisal', pdf, { filename: 'appraisal-2.pdf', contentType: 'application/pdf' });
+
+    expect(second.status).toBe(201);
+    expect(Number(second.body[0].appraisedValue)).toBe(850000);
+    expect(Number(second.body[0].purchasePrice)).toBe(800000);
+    expect(Number(second.body[0].depositGiven)).toBe(40000);
   });
 
   it('updates the purchase price and deposit on a property', async () => {

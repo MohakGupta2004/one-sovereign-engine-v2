@@ -5,23 +5,19 @@ import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient, AiResult } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Property } from '../../../generated/prisma/client';
-import { caseNotFound } from '../extract.errors';
 import type { ExtractRepository } from '../extract.repository';
 import type { PropertyRepository } from '../property.repository';
 import {
-  MAX_AI_FILE_BYTES,
   type UploadedDoc,
   addFirstPageToPdf,
-  addPagesToPdf,
-  addPngPageToPdf,
   getAllPagesText,
   isImage,
   isPdf,
-  renderPdfPagesByIndex,
   unreadableFile,
   unsupportedFile,
 } from './base.extractor';
 import type { Extractor } from './extractor';
+import { addPagesOrRender, checkAiFileSize, requireCaseDocsAndAi } from './universal.extractor';
 
 const MODEL = 'gpt-5.4-mini';
 
@@ -203,15 +199,19 @@ export class CpsExtractor implements Extractor<Property[]> {
   }
 
   async extract(caseId: string, docs: UploadedDoc[]): Promise<Property[]> {
-    const caseRow = await this.extractRepository.findCase(caseId);
-    if (!caseRow) throw caseNotFound();
+    const { caseRow, ai } = await requireCaseDocsAndAi(
+      this.extractRepository,
+      caseId,
+      docs,
+      this.ai,
+    );
 
-    if (docs.length === 0) {
-      throw new AppError(400, 'no_files', 'No files were uploaded.');
-    }
-
-    if (!this.ai) {
-      throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
+    if (caseRow.transactionType === 'REFINANCE') {
+      throw new AppError(
+        409,
+        'cps_not_used_for_refinance',
+        'A refinance case has no contract of purchase and sale.',
+      );
     }
 
     const properties = await this.propertyRepository.listByCase(caseId);
@@ -221,13 +221,7 @@ export class CpsExtractor implements Extractor<Property[]> {
 
     const read = await this.readDocuments(docs);
     const prompt = buildPrompt(properties, read.texts, read.scannedLabels);
-    const contracts = await this.readContracts(
-      this.ai,
-      caseId,
-      prompt,
-      read.merged,
-      read.scannedLabels,
-    );
+    const contracts = await this.readContracts(ai, caseId, prompt, read.merged, read.scannedLabels);
 
     const { updates, completionDate } = buildUpdates(contracts, properties);
     for (const update of updates) {
@@ -307,7 +301,7 @@ export class CpsExtractor implements Extractor<Property[]> {
 
       // A page with no text layer must be sent as an image to the vision call.
       try {
-        await this.addScannedPage(merged, doc, pageIndex);
+        await addPagesOrRender(merged, doc, [pageIndex]);
       } catch {
         throw unreadableFile(doc.filename);
       }
@@ -315,22 +309,6 @@ export class CpsExtractor implements Extractor<Property[]> {
     }
 
     return { texts, scannedLabels, pageCount: pages.length };
-  }
-
-  private async addScannedPage(
-    merged: PDFDocument,
-    doc: UploadedDoc,
-    pageIndex: number,
-  ): Promise<void> {
-    try {
-      await addPagesToPdf(merged, doc, [pageIndex]);
-    } catch {
-      // pdf-lib can't parse some PDFs that pdf.js reads; send a rendered page instead.
-      const images = await renderPdfPagesByIndex(doc.bytes, [pageIndex]);
-      for (const image of images) {
-        await addPngPageToPdf(merged, image);
-      }
-    }
   }
 
   private async readContracts(
@@ -346,13 +324,7 @@ export class CpsExtractor implements Extractor<Property[]> {
       result = await ai.parseText(MODEL, SYSTEM_PROMPT, prompt, cpsSchema);
     } else {
       const pdfBytes = await merged.save();
-      if (pdfBytes.length > MAX_AI_FILE_BYTES) {
-        throw new AppError(
-          413,
-          'files_too_large',
-          'The documents are too large to analyse in one request. Upload fewer or smaller files.',
-        );
-      }
+      checkAiFileSize(pdfBytes);
       const file = {
         bytes: pdfBytes,
         filename: 'cps-scanned-pages.pdf',

@@ -24,12 +24,16 @@ export class InMemoryPropertyRepository implements PropertyRepository {
   }
 
   async create(caseId: string, data: NewProperty) {
+    let appraisedValue: Prisma.Decimal | null = null;
+    if (data.appraisedValue !== null) appraisedValue = new Prisma.Decimal(data.appraisedValue);
+
     const row: Property = {
       propertyId: Bun.randomUUIDv7(),
       proposedAddress: data.proposedAddress,
       legalAddress: data.legalAddress,
       purchasePrice: data.purchasePrice,
       depositGiven: data.depositGiven,
+      appraisedValue,
       caseId,
     };
     this.properties.push(row);
@@ -49,6 +53,10 @@ export class InMemoryPropertyRepository implements PropertyRepository {
     if (data.depositGiven !== undefined) {
       if (data.depositGiven === null) row.depositGiven = null;
       else row.depositGiven = new Prisma.Decimal(data.depositGiven);
+    }
+    if (data.appraisedValue !== undefined) {
+      if (data.appraisedValue === null) row.appraisedValue = null;
+      else row.appraisedValue = new Prisma.Decimal(data.appraisedValue);
     }
     return row;
   }

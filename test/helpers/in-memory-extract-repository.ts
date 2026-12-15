@@ -3,21 +3,26 @@ import type {
   AnnualIncomeUpdate,
   CreditScoreUpdate,
   ExtractRepository,
+  NewApplication,
 } from '../../src/modules/extract/extract.repository';
 import type {
   ApplicationUpdateData,
   CaseUpdateData,
+  CreateCaseData,
 } from '../../src/modules/extract/extract.schemas';
 
 export class InMemoryExtractRepository implements ExtractRepository {
   private cases: Case[] = [];
   private applications: Application[] = [];
 
-  async createCase(caseName: string, noOfApplicant: number) {
+  async createCase(data: CreateCaseData) {
     const row: Case = {
       caseId: Bun.randomUUIDv7(),
-      caseName,
-      noOfApplicant,
+      caseName: data.caseName,
+      noOfApplicant: data.noOfApplicant,
+      dealType: data.dealType ?? 'LAND',
+      transactionType: data.transactionType ?? 'PURCHASE',
+      purchaseType: data.purchaseType ?? 'INDIVIDUAL',
       completionDate: null,
       serviceCost: null,
       requestedLoanAmount: null,
@@ -44,6 +49,9 @@ export class InMemoryExtractRepository implements ExtractRepository {
 
     if (data.caseName !== undefined) row.caseName = data.caseName;
     if (data.noOfApplicant !== undefined) row.noOfApplicant = data.noOfApplicant;
+    if (data.dealType !== undefined) row.dealType = data.dealType;
+    if (data.transactionType !== undefined) row.transactionType = data.transactionType;
+    if (data.purchaseType !== undefined) row.purchaseType = data.purchaseType;
     if (data.completionDate !== undefined) row.completionDate = data.completionDate;
     if (data.serviceCost !== undefined) row.serviceCost = new Prisma.Decimal(data.serviceCost);
     if (data.requestedLoanAmount !== undefined) {
@@ -74,14 +82,15 @@ export class InMemoryExtractRepository implements ExtractRepository {
     return count;
   }
 
-  async createApplications(caseId: string, names: string[]) {
-    for (const name of names) {
+  async createApplications(caseId: string, applicants: NewApplication[]) {
+    for (const applicant of applicants) {
       const row: Application = {
         applicationId: Bun.randomUUIDv7(),
-        name,
+        name: applicant.name,
         creditScore: null,
         annualIncome: null,
         taxYear: null,
+        assignmentRole: applicant.assignmentRole,
         caseId,
       };
       this.applications.push(row);
@@ -112,6 +121,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
     if (data.annualIncome !== undefined) row.annualIncome = new Prisma.Decimal(data.annualIncome);
     if (data.taxYear !== undefined) row.taxYear = data.taxYear;
     if (data.creditScore !== undefined) row.creditScore = data.creditScore;
+    if (data.assignmentRole !== undefined) row.assignmentRole = data.assignmentRole;
     return row;
   }
 

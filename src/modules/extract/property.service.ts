@@ -32,6 +32,7 @@ export class PropertyService {
       legalAddress: body.legalAddress,
       purchasePrice: null,
       depositGiven: null,
+      appraisedValue: null,
     });
   }
 

@@ -5,6 +5,11 @@ import { AppError } from '../../errors/app-error';
 const MIN_NAME_LENGTH = 1;
 const MIN_APPLICANTS = 1;
 
+const dealTypeSchema = z.enum(['LAND', 'HOUSE']);
+const transactionTypeSchema = z.enum(['PURCHASE', 'REFINANCE']);
+const purchaseTypeSchema = z.enum(['INDIVIDUAL', 'ASSIGNMENT']);
+const assignmentRoleSchema = z.enum(['ASSIGNOR', 'ASSIGNEE']);
+
 // Canadian bureau scores (Equifax, TransUnion) run 300-900.
 export const MIN_CREDIT_SCORE = 300;
 export const MAX_CREDIT_SCORE = 900;
@@ -12,11 +17,17 @@ export const MAX_CREDIT_SCORE = 900;
 export const createCaseSchema = z.object({
   caseName: z.string().min(MIN_NAME_LENGTH),
   noOfApplicant: z.number().int().min(MIN_APPLICANTS),
+  dealType: dealTypeSchema.optional(),
+  transactionType: transactionTypeSchema.optional(),
+  purchaseType: purchaseTypeSchema.optional(),
 });
 
 export const updateCaseSchema = z.object({
   caseName: z.string().min(MIN_NAME_LENGTH).optional(),
   noOfApplicant: z.number().int().min(MIN_APPLICANTS).optional(),
+  dealType: dealTypeSchema.optional(),
+  transactionType: transactionTypeSchema.optional(),
+  purchaseType: purchaseTypeSchema.optional(),
   completionDate: z.coerce.date().optional(),
   serviceCost: z.number().nonnegative().optional(),
   requestedLoanAmount: z.number().nonnegative().optional(),
@@ -27,6 +38,7 @@ export const updateApplicationSchema = z.object({
   annualIncome: z.number().optional(),
   taxYear: z.number().int().optional(),
   creditScore: z.number().int().min(MIN_CREDIT_SCORE).max(MAX_CREDIT_SCORE).optional(),
+  assignmentRole: assignmentRoleSchema.nullable().optional(),
 });
 
 const netWorthTypeSchema = z.enum(['INDIVIDUAL', 'COMBINED']);
@@ -55,8 +67,10 @@ export const updatePropertySchema = z.object({
   legalAddress: z.string().nullable().optional(),
   purchasePrice: z.number().nonnegative().nullable().optional(),
   depositGiven: z.number().nonnegative().nullable().optional(),
+  appraisedValue: z.number().nonnegative().nullable().optional(),
 });
 
+export type CreateCaseData = z.infer<typeof createCaseSchema>;
 export type CaseUpdateData = z.infer<typeof updateCaseSchema>;
 export type ApplicationUpdateData = z.infer<typeof updateApplicationSchema>;
 export type CreateFinancialRecordData = z.infer<typeof createFinancialRecordSchema>;

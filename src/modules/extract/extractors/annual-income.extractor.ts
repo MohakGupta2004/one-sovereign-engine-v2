@@ -1,28 +1,14 @@
-import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
 import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import { type Application, Prisma } from '../../../generated/prisma/client';
-import { caseNotFound } from '../extract.errors';
 import type { AnnualIncomeUpdate, ExtractRepository } from '../extract.repository';
 import { matchApplicant } from './applicant-matcher';
-import {
-  MAX_AI_FILE_BYTES,
-  type UploadedDoc,
-  addFirstPageToPdf,
-  addPagesToPdf,
-  addPngPageToPdf,
-  getAllPagesText,
-  hasEnoughText,
-  isImage,
-  isPdf,
-  renderPdfPagesByIndex,
-  unreadableFile,
-  unsupportedFile,
-} from './base.extractor';
+import { type UploadedDoc, hasEnoughText } from './base.extractor';
 import type { Extractor } from './extractor';
+import { readSelectedPages, requireCaseDocsAndAi } from './universal.extractor';
 
 const MODEL = 'gpt-5.4-mini';
 
@@ -75,10 +61,6 @@ export type AnnualIncomeResult = {
 };
 
 type ChosenIncome = { applicationId: string; applicantName: string; entry: IncomeEntry };
-
-type ReadDocumentResult = { texts: string[]; pageLabels: string[] };
-
-type ReadDocumentsResult = { texts: string[]; pageLabels: string[]; pdfBytes: Uint8Array };
 
 type PageScore = { index: number; score: number };
 
@@ -245,23 +227,14 @@ export class AnnualIncomeExtractor implements Extractor<AnnualIncomeResult[]> {
   }
 
   async extract(caseId: string, docs: UploadedDoc[]): Promise<AnnualIncomeResult[]> {
-    const caseRow = await this.repository.findCase(caseId);
-    if (!caseRow) throw caseNotFound();
-
-    if (docs.length === 0) {
-      throw new AppError(400, 'no_files', 'No files were uploaded.');
-    }
-
-    if (!this.ai) {
-      throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
-    }
+    const { ai } = await requireCaseDocsAndAi(this.repository, caseId, docs, this.ai);
 
     const applicants = await this.repository.listApplications(caseId);
     if (applicants.length === 0) {
       throw new AppError(409, 'no_applicants', 'Extract the applicants for this case first.');
     }
 
-    const read = await this.readDocuments(docs);
+    const read = await readSelectedPages(docs, selectPages);
     const prompt = buildPrompt(applicants, read.pageLabels, read.texts);
 
     const file = {
@@ -269,7 +242,7 @@ export class AnnualIncomeExtractor implements Extractor<AnnualIncomeResult[]> {
       filename: 'income-documents.pdf',
       mimeType: 'application/pdf',
     };
-    const result = await this.ai.parseFile(MODEL, SYSTEM_PROMPT, prompt, file, incomeSchema);
+    const result = await ai.parseFile(MODEL, SYSTEM_PROMPT, prompt, file, incomeSchema);
     // Save the cost first: the call is paid even if the result is rejected below.
     await this.repository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
 
@@ -286,84 +259,5 @@ export class AnnualIncomeExtractor implements Extractor<AnnualIncomeResult[]> {
       });
     }
     return results;
-  }
-
-  private async readDocuments(docs: UploadedDoc[]): Promise<ReadDocumentsResult> {
-    const texts: string[] = [];
-    const pageLabels: string[] = [];
-    const merged = await PDFDocument.create();
-
-    for (let index = 0; index < docs.length; index++) {
-      const result = await this.readDocument(merged, docs[index], index + 1);
-      for (const text of result.texts) texts.push(text);
-      for (const label of result.pageLabels) pageLabels.push(label);
-    }
-
-    const pdfBytes = await merged.save();
-    if (pdfBytes.length > MAX_AI_FILE_BYTES) {
-      throw new AppError(
-        413,
-        'files_too_large',
-        'The documents are too large to analyse in one request. Upload fewer or smaller files.',
-      );
-    }
-    return { texts, pageLabels, pdfBytes };
-  }
-
-  private async readDocument(
-    merged: PDFDocument,
-    doc: UploadedDoc,
-    docNumber: number,
-  ): Promise<ReadDocumentResult> {
-    if (!isPdf(doc) && !isImage(doc)) throw unsupportedFile(doc.filename);
-
-    if (isImage(doc)) {
-      try {
-        await addFirstPageToPdf(merged, doc);
-      } catch {
-        throw unreadableFile(doc.filename);
-      }
-      return { texts: [], pageLabels: [`Document ${docNumber} (${doc.filename})`] };
-    }
-
-    let pages: string[];
-    try {
-      pages = await getAllPagesText(doc.bytes);
-    } catch {
-      throw unreadableFile(doc.filename);
-    }
-
-    const selected = selectPages(pages);
-    const texts: string[] = [];
-    const pageLabels: string[] = [];
-    for (const pageIndex of selected) {
-      const label = `Document ${docNumber} (${doc.filename}) page ${pageIndex + 1}`;
-      pageLabels.push(label);
-      const text = pages[pageIndex];
-      if (hasEnoughText(text)) texts.push(`${label}:\n${text}`);
-    }
-
-    try {
-      await this.addSelectedPages(merged, doc, selected);
-    } catch {
-      throw unreadableFile(doc.filename);
-    }
-    return { texts, pageLabels };
-  }
-
-  private async addSelectedPages(
-    merged: PDFDocument,
-    doc: UploadedDoc,
-    selected: number[],
-  ): Promise<void> {
-    try {
-      await addPagesToPdf(merged, doc, selected);
-    } catch {
-      // pdf-lib can't parse some PDFs that pdf.js reads; send rendered pages instead.
-      const images = await renderPdfPagesByIndex(doc.bytes, selected);
-      for (const image of images) {
-        await addPngPageToPdf(merged, image);
-      }
-    }
   }
 }

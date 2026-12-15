@@ -2,6 +2,8 @@
 
 Bun + Express 5 + Prisma 7 (Postgres) + Zod 4 + pino. Class-based modules wired with constructor injection.
 
+Frontend / API consumers: see [docs/API.md](docs/API.md) (every endpoint, the upload flow, errors, and a ready-to-paste AI assistant prompt).
+
 ## Run
 
 ```sh
