@@ -15,7 +15,7 @@ export class CaseController {
 
   createCase = async (req: Request, res: Response) => {
     const body = parseBody(createCaseSchema, req.body);
-    const row = await this.caseService.createCase(body.caseName, body.noOfApplicant);
+    const row = await this.caseService.createCase(body);
     res.status(201).json({ caseId: row.caseId });
   };
 

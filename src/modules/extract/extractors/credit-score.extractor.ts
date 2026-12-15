@@ -4,7 +4,6 @@ import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Application } from '../../../generated/prisma/client';
-import { caseNotFound } from '../extract.errors';
 import type { CreditScoreUpdate, ExtractRepository } from '../extract.repository';
 import { MAX_CREDIT_SCORE, MIN_CREDIT_SCORE } from '../extract.schemas';
 import { containsId, matchApplicant } from './applicant-matcher';
@@ -18,6 +17,7 @@ import {
   unsupportedFile,
 } from './base.extractor';
 import type { Extractor } from './extractor';
+import { requireCaseDocsAndAi } from './universal.extractor';
 
 const MODEL = 'gpt-5.4-mini';
 // Every page is a high-detail image, so keep one request bounded.
@@ -78,16 +78,7 @@ export class CreditScoreExtractor implements Extractor<Application[]> {
   }
 
   async extract(caseId: string, docs: UploadedDoc[]): Promise<Application[]> {
-    const caseRow = await this.repository.findCase(caseId);
-    if (!caseRow) throw caseNotFound();
-
-    if (docs.length === 0) {
-      throw new AppError(400, 'no_files', 'No files were uploaded.');
-    }
-
-    if (!this.ai) {
-      throw new AppError(503, 'ai_unavailable', 'AI extraction is not configured.');
-    }
+    const { ai } = await requireCaseDocsAndAi(this.repository, caseId, docs, this.ai);
 
     // Fetch the applicants once: the prompt, name matching and saving all use them.
     const applicants = await this.repository.listApplications(caseId);
@@ -97,7 +88,7 @@ export class CreditScoreExtractor implements Extractor<Application[]> {
 
     const read = await this.readPages(docs);
     const prompt = buildPrompt(applicants, read.labels);
-    const result = await this.ai.parseImages(
+    const result = await ai.parseImages(
       MODEL,
       SYSTEM_PROMPT,
       prompt,

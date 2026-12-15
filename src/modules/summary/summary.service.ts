@@ -1,4 +1,10 @@
-import type { Application, Case, NetWorthType, Property } from '../../generated/prisma/client';
+import type {
+  Application,
+  AssignmentRole,
+  Case,
+  NetWorthType,
+  Property,
+} from '../../generated/prisma/client';
 import { Prisma } from '../../generated/prisma/client';
 import { caseNotFound } from '../extract/extract.errors';
 import type { ExtractRepository } from '../extract/extract.repository';
@@ -24,6 +30,7 @@ export type ApplicantSummary = {
   annualIncome: Prisma.Decimal | null;
   taxYear: number | null;
   role: SummaryRole;
+  assignmentRole: AssignmentRole | null;
   primaryApplicantId: string | null;
   secondaryApplicants: ApplicantRef[];
   financialRecord: ApplicantFinancialRecord | null;
@@ -132,6 +139,7 @@ function buildApplicant(
     annualIncome: application.annualIncome,
     taxYear: application.taxYear,
     role,
+    assignmentRole: application.assignmentRole,
     primaryApplicantId,
     secondaryApplicants,
     financialRecord,

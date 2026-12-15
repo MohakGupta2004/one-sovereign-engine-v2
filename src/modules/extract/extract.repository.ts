@@ -1,19 +1,27 @@
-import type { Application, Case, Prisma, PrismaClient } from '../../generated/prisma/client';
-import type { ApplicationUpdateData, CaseUpdateData } from './extract.schemas';
+import type {
+  Application,
+  AssignmentRole,
+  Case,
+  Prisma,
+  PrismaClient,
+} from '../../generated/prisma/client';
+import type { ApplicationUpdateData, CaseUpdateData, CreateCaseData } from './extract.schemas';
 
 export type CreditScoreUpdate = { applicationId: string; creditScore: number };
 
 export type AnnualIncomeUpdate = { applicationId: string; annualIncome: number; taxYear: number };
 
+export type NewApplication = { name: string; assignmentRole: AssignmentRole | null };
+
 // Services depend on this type, so tests can pass an in-memory fake.
 export type ExtractRepository = {
-  createCase(caseName: string, noOfApplicant: number): Promise<Case>;
+  createCase(data: CreateCaseData): Promise<Case>;
   listCases(): Promise<Case[]>;
   findCase(caseId: string): Promise<Case | null>;
   updateCase(caseId: string, data: CaseUpdateData): Promise<Case>;
   deleteCase(caseId: string): Promise<void>;
   countApplications(caseId: string): Promise<number>;
-  createApplications(caseId: string, names: string[]): Promise<Application[]>;
+  createApplications(caseId: string, applicants: NewApplication[]): Promise<Application[]>;
   listApplications(caseId: string): Promise<Application[]>;
   findApplication(applicationId: string): Promise<Application | null>;
   updateApplication(applicationId: string, data: ApplicationUpdateData): Promise<Application>;
@@ -30,8 +38,16 @@ export class PrismaExtractRepository implements ExtractRepository {
     this.prisma = prisma;
   }
 
-  createCase(caseName: string, noOfApplicant: number) {
-    return this.prisma.case.create({ data: { caseName, noOfApplicant } });
+  createCase(data: CreateCaseData) {
+    return this.prisma.case.create({
+      data: {
+        caseName: data.caseName,
+        noOfApplicant: data.noOfApplicant,
+        dealType: data.dealType,
+        transactionType: data.transactionType,
+        purchaseType: data.purchaseType,
+      },
+    });
   }
 
   listCases() {
@@ -58,9 +74,13 @@ export class PrismaExtractRepository implements ExtractRepository {
     return this.prisma.application.count({ where: { caseId } });
   }
 
-  async createApplications(caseId: string, names: string[]) {
+  async createApplications(caseId: string, applicants: NewApplication[]) {
     await this.prisma.application.createMany({
-      data: names.map((name) => ({ name, caseId })),
+      data: applicants.map((applicant) => ({
+        name: applicant.name,
+        caseId,
+        assignmentRole: applicant.assignmentRole,
+      })),
     });
     return this.listApplications(caseId);
   }

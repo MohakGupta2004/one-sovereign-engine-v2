@@ -6,6 +6,7 @@ export type NewProperty = {
   legalAddress: string | null;
   purchasePrice: Prisma.Decimal | null;
   depositGiven: Prisma.Decimal | null;
+  appraisedValue: Prisma.Decimal | number | null;
 };
 
 // Services depend on this type, so tests can pass an in-memory fake.
@@ -45,6 +46,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
         legalAddress: data.legalAddress,
         purchasePrice: data.purchasePrice,
         depositGiven: data.depositGiven,
+        appraisedValue: data.appraisedValue,
       },
     });
   }
@@ -67,6 +69,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
           legalAddress: row.legalAddress,
           purchasePrice: row.purchasePrice,
           depositGiven: row.depositGiven,
+          appraisedValue: row.appraisedValue,
         })),
       }),
     ]);
