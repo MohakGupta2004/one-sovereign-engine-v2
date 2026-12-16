@@ -1,20 +1,25 @@
 import type { Prisma, PrismaClient, Property } from '../../generated/prisma/client';
 import type { UpdatePropertyData } from './extract.schemas';
 
+export const VALUATION_TBC = 'TBC';
+
 export type NewProperty = {
   proposedAddress: string;
   legalAddress: string | null;
   purchasePrice: Prisma.Decimal | null;
   depositGiven: Prisma.Decimal | null;
-  appraisedValue: Prisma.Decimal | number | null;
+  valuation: string;
 };
+
+// Same as the PATCH body, but valuation is the stored text (never null).
+export type PropertyUpdate = Omit<UpdatePropertyData, 'valuation'> & { valuation?: string };
 
 // Services depend on this type, so tests can pass an in-memory fake.
 export type PropertyRepository = {
   listByCase(caseId: string): Promise<Property[]>;
   find(propertyId: string): Promise<Property | null>;
   create(caseId: string, data: NewProperty): Promise<Property>;
-  update(propertyId: string, data: UpdatePropertyData): Promise<Property>;
+  update(propertyId: string, data: PropertyUpdate): Promise<Property>;
   delete(propertyId: string): Promise<void>;
   // One transaction: delete the case's properties, create the new ones. Returns listByCase.
   replaceForCase(caseId: string, rows: NewProperty[]): Promise<Property[]>;
@@ -46,12 +51,12 @@ export class PrismaPropertyRepository implements PropertyRepository {
         legalAddress: data.legalAddress,
         purchasePrice: data.purchasePrice,
         depositGiven: data.depositGiven,
-        appraisedValue: data.appraisedValue,
+        valuation: data.valuation,
       },
     });
   }
 
-  update(propertyId: string, data: UpdatePropertyData) {
+  update(propertyId: string, data: PropertyUpdate) {
     return this.prisma.property.update({ where: { propertyId }, data });
   }
 
@@ -69,7 +74,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
           legalAddress: row.legalAddress,
           purchasePrice: row.purchasePrice,
           depositGiven: row.depositGiven,
-          appraisedValue: row.appraisedValue,
+          valuation: row.valuation,
         })),
       }),
     ]);

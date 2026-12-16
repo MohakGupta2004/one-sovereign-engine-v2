@@ -1,7 +1,7 @@
 import { caseNotFound, propertyNotFound } from './extract.errors';
 import type { ExtractRepository } from './extract.repository';
 import type { CreatePropertyData, UpdatePropertyData } from './extract.schemas';
-import type { PropertyRepository } from './property.repository';
+import { type PropertyRepository, type PropertyUpdate, VALUATION_TBC } from './property.repository';
 
 export class PropertyService {
   private propertyRepository: PropertyRepository;
@@ -32,14 +32,22 @@ export class PropertyService {
       legalAddress: body.legalAddress,
       purchasePrice: null,
       depositGiven: null,
-      appraisedValue: null,
+      valuation: VALUATION_TBC,
     });
   }
 
   async updateProperty(propertyId: string, body: UpdatePropertyData) {
     const row = await this.propertyRepository.find(propertyId);
     if (!row) throw propertyNotFound();
-    return this.propertyRepository.update(propertyId, body);
+
+    // Valuation is stored as text: the plain number, or TBC when it is not known yet.
+    const data: PropertyUpdate = { ...body, valuation: undefined };
+    if (body.valuation === null) {
+      data.valuation = VALUATION_TBC;
+    } else if (body.valuation !== undefined) {
+      data.valuation = String(body.valuation);
+    }
+    return this.propertyRepository.update(propertyId, data);
   }
 
   async deleteProperty(propertyId: string) {

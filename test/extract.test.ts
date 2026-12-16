@@ -136,7 +136,7 @@ async function seedProperty(
     legalAddress: null,
     purchasePrice: price,
     depositGiven: deposit,
-    appraisedValue: null,
+    valuation: 'TBC',
   });
 }
 
@@ -663,7 +663,7 @@ describe('extract cps', () => {
 });
 
 describe('extract properties', () => {
-  it('saves the appraised value and keeps the purchase values on a second appraisal', async () => {
+  it('saves the valuation and keeps the purchase values on a second appraisal', async () => {
     const ai = fakeAppraisalAi([
       {
         proposed_address: '123 Main Street',
@@ -683,7 +683,7 @@ describe('extract properties', () => {
       .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
 
     expect(first.status).toBe(201);
-    expect(Number(first.body[0].appraisedValue)).toBe(850000);
+    expect(first.body[0].valuation).toBe('850000');
     expect(Number(first.body[0].purchasePrice)).toBe(800000);
 
     const second = await request(app)
@@ -691,7 +691,7 @@ describe('extract properties', () => {
       .attach('appraisal', pdf, { filename: 'appraisal-2.pdf', contentType: 'application/pdf' });
 
     expect(second.status).toBe(201);
-    expect(Number(second.body[0].appraisedValue)).toBe(850000);
+    expect(second.body[0].valuation).toBe('850000');
     expect(Number(second.body[0].purchasePrice)).toBe(800000);
     expect(Number(second.body[0].depositGiven)).toBe(40000);
   });
@@ -709,5 +709,47 @@ describe('extract properties', () => {
     expect(response.status).toBe(200);
     expect(Number(response.body.purchasePrice)).toBe(500000);
     expect(Number(response.body.depositGiven)).toBe(50000);
+  });
+
+  it('uses TBC when the appraisal has no value', async () => {
+    const ai = fakeAppraisalAi([
+      {
+        proposed_address: '123 Main Street',
+        legal_description: null,
+        pid: null,
+        appraised_value: null,
+      },
+    ]);
+    const app = createTestApp({ ai, property: new InMemoryPropertyRepository() });
+    const caseId = await createCase(app, 1);
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    expect(response.body[0].valuation).toBe('TBC');
+  });
+
+  it('defaults the valuation to TBC and lets it be updated', async () => {
+    const app = createTestApp({ property: new InMemoryPropertyRepository() });
+    const caseId = await createCase(app, 1);
+
+    const created = await request(app)
+      .post('/api/v1/extract/properties')
+      .send({ caseId, proposedAddress: '123 Main Street' });
+    expect(created.status).toBe(201);
+    expect(created.body.valuation).toBe('TBC');
+
+    const url = `/api/v1/extract/properties/${created.body.propertyId}`;
+    const updated = await request(app).patch(url).send({ valuation: 900000 });
+    expect(updated.body.valuation).toBe('900000');
+
+    const withSymbol = await request(app).patch(url).send({ valuation: '$900,000' });
+    expect(withSymbol.status).toBe(400);
+
+    const cleared = await request(app).patch(url).send({ valuation: null });
+    expect(cleared.body.valuation).toBe('TBC');
   });
 });
