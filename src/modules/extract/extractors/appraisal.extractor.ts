@@ -5,7 +5,7 @@ import type { AiClient } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Property } from '../../../generated/prisma/client';
 import type { ExtractRepository } from '../extract.repository';
-import type { NewProperty, PropertyRepository } from '../property.repository';
+import { type NewProperty, type PropertyRepository, VALUATION_TBC } from '../property.repository';
 import { type UploadedDoc, hasEnoughText } from './base.extractor';
 import type { Extractor } from './extractor';
 import { readSelectedPages, requireCaseDocsAndAi } from './universal.extractor';
@@ -189,9 +189,9 @@ function buildProperties(entries: AppraisalEntry[]): NewProperty[] {
     if (entry.proposed_address !== null) proposedAddress = entry.proposed_address.trim();
     if (proposedAddress.length === 0) continue;
 
-    let appraisedValue: number | null = null;
+    let valuation = VALUATION_TBC;
     if (entry.appraised_value !== null && entry.appraised_value > 0) {
-      appraisedValue = entry.appraised_value;
+      valuation = String(entry.appraised_value);
     }
 
     rows.push({
@@ -199,7 +199,7 @@ function buildProperties(entries: AppraisalEntry[]): NewProperty[] {
       legalAddress: buildLegalAddress(entry.legal_description, entry.pid),
       purchasePrice: null,
       depositGiven: null,
-      appraisedValue,
+      valuation,
     });
   }
 
@@ -207,7 +207,7 @@ function buildProperties(entries: AppraisalEntry[]): NewProperty[] {
 }
 
 // replaceForCase deletes the rows, so copy the CPS values of properties that keep the same address.
-// The appraised value is fresh from this report, so it is never copied from the old rows.
+// The valuation is fresh from this report, so it is never copied from the old rows.
 function keepPurchaseValues(rows: NewProperty[], existing: Property[]): NewProperty[] {
   for (const row of rows) {
     const address = row.proposedAddress.trim().toLowerCase();

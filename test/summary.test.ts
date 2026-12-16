@@ -204,7 +204,7 @@ describe('executive summary', () => {
       legalAddress: null,
       purchasePrice: new Prisma.Decimal(800000),
       depositGiven: new Prisma.Decimal(40000),
-      appraisedValue: null,
+      valuation: 'TBC',
     });
 
     const secondCase = await extract.createCase({ caseName: 'Second purchase', noOfApplicant: 1 });
@@ -213,7 +213,7 @@ describe('executive summary', () => {
       legalAddress: null,
       purchasePrice: null,
       depositGiven: null,
-      appraisedValue: null,
+      valuation: 'TBC',
     });
 
     const response = await request(app).get(`/api/v1/executive-summary/${firstCase.caseId}`);

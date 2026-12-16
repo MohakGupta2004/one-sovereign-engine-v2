@@ -1,8 +1,8 @@
 import { Prisma, type Property } from '../../src/generated/prisma/client';
-import type { UpdatePropertyData } from '../../src/modules/extract/extract.schemas';
 import type {
   NewProperty,
   PropertyRepository,
+  PropertyUpdate,
 } from '../../src/modules/extract/property.repository';
 
 export class InMemoryPropertyRepository implements PropertyRepository {
@@ -24,23 +24,20 @@ export class InMemoryPropertyRepository implements PropertyRepository {
   }
 
   async create(caseId: string, data: NewProperty) {
-    let appraisedValue: Prisma.Decimal | null = null;
-    if (data.appraisedValue !== null) appraisedValue = new Prisma.Decimal(data.appraisedValue);
-
     const row: Property = {
       propertyId: Bun.randomUUIDv7(),
       proposedAddress: data.proposedAddress,
       legalAddress: data.legalAddress,
       purchasePrice: data.purchasePrice,
       depositGiven: data.depositGiven,
-      appraisedValue,
+      valuation: data.valuation,
       caseId,
     };
     this.properties.push(row);
     return row;
   }
 
-  async update(propertyId: string, data: UpdatePropertyData) {
+  async update(propertyId: string, data: PropertyUpdate) {
     const row = await this.find(propertyId);
     if (!row) throw new Error(`no property ${propertyId}`);
 
@@ -54,10 +51,7 @@ export class InMemoryPropertyRepository implements PropertyRepository {
       if (data.depositGiven === null) row.depositGiven = null;
       else row.depositGiven = new Prisma.Decimal(data.depositGiven);
     }
-    if (data.appraisedValue !== undefined) {
-      if (data.appraisedValue === null) row.appraisedValue = null;
-      else row.appraisedValue = new Prisma.Decimal(data.appraisedValue);
-    }
+    if (data.valuation !== undefined) row.valuation = data.valuation;
     return row;
   }
 

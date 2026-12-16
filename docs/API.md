@@ -61,7 +61,7 @@ Show `message` to the user. Branch on `code`. Status meanings:
 - **Application**: one row per applicant (person). Holds `creditScore`, `annualIncome`, `taxYear`, `assignmentRole`.
 - **Assignment**: an assignment deal, where the original buyer (**ASSIGNOR**) hands the purchase contract to a new buyer (**ASSIGNEE**). Both are applicants, and each gets `assignmentRole`. For non-assignment cases `assignmentRole` is `null`.
 - **Financial record**: net worth from the PNW statement. `INDIVIDUAL` = one person's net worth. `COMBINED` = one statement for a primary applicant plus secondary applicants (e.g. a couple, or father and son). Combined records drive the summary's combined income.
-- **Property**: one row per subject property: address, legal description, `appraisedValue` (appraisal), `purchasePrice`, `depositGiven` (CPS).
+- **Property**: one row per subject property: address, legal description, `valuation` (appraisal; text holding a plain dollar amount like `"850000"`, no `$` or commas, or `"TBC"` when unknown), `purchasePrice`, `depositGiven` (CPS).
 
 ---
 
@@ -208,7 +208,7 @@ Common errors for every upload: `404 case_not_found`, `400 no_files`, `400 unsup
 
 ### 5. `POST /extract/appraisal`: appraisal reports → properties
 
-- **Replaces** the case's properties (address, legal description + PID, `appraisedValue`). Purchase price and deposit of a property with the same address are kept.
+- **Replaces** the case's properties (address, legal description + PID, `valuation`, `"TBC"` when the report has none). Purchase price and deposit of a property with the same address are kept.
 - `201` → array of properties.
 - Errors: `422 no_address_found`.
 
@@ -268,18 +268,18 @@ Shape:
   "legalAddress": "Strata Lot 56 …, PID 012-345-678",
   "purchasePrice": "800000.00",
   "depositGiven": "40000.00",
-  "appraisedValue": "850000.00",
+  "valuation": "850000",
   "caseId": "…"
 }
 ```
 
-| Method | Path                              | Body / notes                                                                                                      |
-| ------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| GET    | `/extract/properties?case_id=…`   | list                                                                                                              |
-| GET    | `/extract/properties/:propertyId` | one                                                                                                               |
-| POST   | `/extract/properties`             | `{ caseId, proposedAddress, legalAddress?: string/null }`                                                         |
-| PATCH  | `/extract/properties/:propertyId` | any of `proposedAddress`, `legalAddress`, `purchasePrice`, `depositGiven`, `appraisedValue` (numbers ≥ 0 or null) |
-| DELETE | `/extract/properties/:propertyId` | `204`                                                                                                             |
+| Method | Path                              | Body / notes                                                                                                                                                                                            |
+| ------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/extract/properties?case_id=…`   | list                                                                                                                                                                                                    |
+| GET    | `/extract/properties/:propertyId` | one                                                                                                                                                                                                     |
+| POST   | `/extract/properties`             | `{ caseId, proposedAddress, legalAddress?: string/null }`                                                                                                                                               |
+| PATCH  | `/extract/properties/:propertyId` | any of `proposedAddress`, `legalAddress`, `purchasePrice`, `depositGiven` (numbers ≥ 0 or null), `valuation` (dollar amount as a number > 0, e.g. `900000`; stored as `"900000"`; null becomes `"TBC"`) |
+| DELETE | `/extract/properties/:propertyId` | `204`                                                                                                                                                                                                   |
 
 ---
 
@@ -341,7 +341,7 @@ Build:
    Map 409/422 codes to friendly hints (see the error tables in the docs).
 3. Review tabs with editable tables: Applicants (name, credit score, income, tax year,
    assignment role when purchaseType is ASSIGNMENT), Net worth (financial records with
-   INDIVIDUAL/COMBINED and secondary applicants), Properties (address, legal, appraised value,
+   INDIVIDUAL/COMBINED and secondary applicants), Properties (address, legal, valuation,
    purchase price, deposit). Save with PATCH; allow delete.
 4. Case settings: PATCH /extract/cases/:caseId (deal fields, completion date, service cost,
    requested loan amount). Show AI cost from GET /extract/cases/:caseId/ai-cost.

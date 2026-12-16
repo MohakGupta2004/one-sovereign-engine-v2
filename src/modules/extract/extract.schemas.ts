@@ -67,7 +67,8 @@ export const updatePropertySchema = z.object({
   legalAddress: z.string().nullable().optional(),
   purchasePrice: z.number().nonnegative().nullable().optional(),
   depositGiven: z.number().nonnegative().nullable().optional(),
-  appraisedValue: z.number().nonnegative().nullable().optional(),
+  // Dollar amount as a plain number; null means not known yet (stored as TBC).
+  valuation: z.number().positive().nullable().optional(),
 });
 
 export type CreateCaseData = z.infer<typeof createCaseSchema>;

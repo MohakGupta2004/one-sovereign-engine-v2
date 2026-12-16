@@ -99,8 +99,8 @@ model Property {
   legalAddress    String?  @map("legal_address")
   purchasePrice   Decimal? @map("purchase_price") @db.Decimal(12, 2)
   depositGiven    Decimal? @map("deposite_given") @db.Decimal(12, 2)
-  // Market value from the appraisal report.
-  appraisedValue  Decimal? @map("appraised_value") @db.Decimal(12, 2)
+  // Market value from the appraisal report, or TBC when unknown.
+  valuation       String   @default("TBC") @map("valuation")
 
   caseId String @map("case_id") @db.Uuid
 
