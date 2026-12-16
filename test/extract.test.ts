@@ -41,7 +41,9 @@ type FakeApplicant = { name: string; role?: 'ASSIGNOR' | 'ASSIGNEE' };
 // The application extractor reads every uploaded form in one AI call.
 function fakeApplicantsAi(applicants: FakeApplicant[]): AiClient {
   const result = {
-    data: { applicants },
+    data: {
+      documents: applicants.map((a) => ({ primaryBorrowerName: a.name, role: a.role })),
+    },
     usage: { input_tokens: 0, output_tokens: 0 },
   };
   const methods = {
@@ -350,13 +352,15 @@ describe('extract applications', () => {
 
   it('tells the model to skip spouses and partners', async () => {
     const systemPrompts: string[] = [];
+    const prompts: string[] = [];
     const result = {
-      data: { applicants: [{ name: 'John Smith' }] },
+      data: { documents: [{ primaryBorrowerName: 'John Smith' }] },
       usage: { input_tokens: 0, output_tokens: 0 },
     };
     const ai = {
-      parseText: async (_model: string, systemPrompt: string) => {
+      parseText: async (_model: string, systemPrompt: string, prompt: string) => {
         systemPrompts.push(systemPrompt);
+        prompts.push(prompt);
         return result;
       },
     } as unknown as AiClient;
@@ -367,6 +371,20 @@ describe('extract applications', () => {
 
     expect(systemPrompts).toHaveLength(1);
     expect(systemPrompts[0]).toContain('spouse');
+    expect(prompts[0]).not.toContain('Expected number');
+  });
+
+  it('saves a borrower once when two documents name the same person', async () => {
+    const app = createTestApp({
+      ai: fakeApplicantsAi([{ name: 'John Smith' }, { name: '  john   SMITH ' }]),
+    });
+    const caseId = await createCase(app, 1);
+
+    const response = await uploadApplications(app, caseId);
+
+    expect(response.status).toBe(201);
+    expect(response.body).toHaveLength(1);
+    expect(response.body[0].name).toBe('John Smith');
   });
 
   it('rejects a second upload for the same case', async () => {
