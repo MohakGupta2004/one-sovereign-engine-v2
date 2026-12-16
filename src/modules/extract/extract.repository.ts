@@ -62,8 +62,16 @@ export class PrismaExtractRepository implements ExtractRepository {
     return this.prisma.case.update({ where: { caseId }, data });
   }
 
+  // One transaction, children first. Financial records and applicant links would also go by the
+  // database's ON DELETE CASCADE, but deleting them here keeps the case delete complete even if
+  // that rule ever changes.
   async deleteCase(caseId: string) {
+    const ofCase = { application: { caseId } };
     await this.prisma.$transaction([
+      this.prisma.applicantMapping.deleteMany({
+        where: { OR: [{ primaryApplicant: { caseId } }, { secondaryApplicant: { caseId } }] },
+      }),
+      this.prisma.financialRecord.deleteMany({ where: ofCase }),
       this.prisma.application.deleteMany({ where: { caseId } }),
       this.prisma.property.deleteMany({ where: { caseId } }),
       this.prisma.case.delete({ where: { caseId } }),
