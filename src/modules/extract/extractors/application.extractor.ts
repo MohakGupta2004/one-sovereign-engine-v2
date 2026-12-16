@@ -20,27 +20,33 @@ import {
 import type { Extractor } from './extractor';
 
 const MODEL = 'gpt-5.4-mini';
-const SYSTEM_PROMPT = `You read mortgage application documents and list only the applicants and co-applicants: the people applying for the mortgage, who have their own applicant section.
-Never list a person who is only named as the spouse or partner of an applicant (for example in a "Spouse" or "Spouse name" field). Ignore all their details.
-One document can cover more than one applicant, and one applicant can appear in more than one document.
-Return each distinct applicant once with their full name as written. Do not invent people.`;
+const SYSTEM_PROMPT = `You read mortgage application documents.
+For each document, return the legal name of the primary borrower (the main applicant), exactly as written.
+Return one entry per document, in the same order as the documents.
+Ignore every other person: the spouse or partner, co-signers, references and employers. Never return their names.
+Do not invent names.`;
 const ASSIGNMENT_PROMPT = `${SYSTEM_PROMPT}
 This is an assignment of a purchase contract. The ASSIGNOR is the original buyer who assigns the contract; the ASSIGNEE is the new buyer who takes it over.
-Give every applicant a role.`;
+Give every document's primary borrower a role.`;
 
-const individualSchema = z.object({ applicants: z.array(z.object({ name: z.string() })) });
+const individualSchema = z.object({
+  documents: z.array(z.object({ primaryBorrowerName: z.string() })),
+});
 const assignmentSchema = z.object({
-  applicants: z.array(z.object({ name: z.string(), role: z.enum(['ASSIGNOR', 'ASSIGNEE']) })),
+  documents: z.array(
+    z.object({ primaryBorrowerName: z.string(), role: z.enum(['ASSIGNOR', 'ASSIGNEE']) }),
+  ),
 });
 
 type ReadDocs = { texts: string[]; scannedBytes: Uint8Array | null };
 
-function buildPrompt(expectedCount: number, texts: string[]): string {
-  let prompt = `Expected number of applicants: ${expectedCount}.`;
-  for (const text of texts) {
-    prompt += `\n\n${text}`;
-  }
-  return prompt;
+function buildPrompt(texts: string[]): string {
+  if (texts.length === 0) return 'Read the attached documents.';
+  return texts.join('\n\n');
+}
+
+function normalizeName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function addPerson(people: NewApplication[], name: string, assignmentRole: AssignmentRole | null) {
@@ -100,13 +106,7 @@ export class ApplicationExtractor implements Extractor<Application[]> {
     }
 
     const isAssignment = caseRow.purchaseType === 'ASSIGNMENT';
-    const people = await this.readPeople(
-      this.ai,
-      caseId,
-      docs,
-      caseRow.noOfApplicant,
-      isAssignment,
-    );
+    const people = await this.readPeople(this.ai, caseId, docs, isAssignment);
 
     if (people.length !== caseRow.noOfApplicant) {
       throw new AppError(
@@ -125,12 +125,13 @@ export class ApplicationExtractor implements Extractor<Application[]> {
     ai: AiClient,
     caseId: string,
     docs: UploadedDoc[],
-    expectedCount: number,
     isAssignment: boolean,
   ): Promise<NewApplication[]> {
     const read = await this.readApplicationDocs(docs);
-    const prompt = buildPrompt(expectedCount, read.texts);
+    const prompt = buildPrompt(read.texts);
     const people: NewApplication[] = [];
+
+    const seen = new Set<string>();
 
     if (isAssignment) {
       const result = await this.askAi(
@@ -141,15 +142,21 @@ export class ApplicationExtractor implements Extractor<Application[]> {
         prompt,
         assignmentSchema,
       );
-      for (const applicant of result.data.applicants) {
-        addPerson(people, applicant.name, applicant.role);
+      for (const doc of result.data.documents) {
+        const key = normalizeName(doc.primaryBorrowerName);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        addPerson(people, doc.primaryBorrowerName, doc.role);
       }
       return people;
     }
 
     const result = await this.askAi(ai, caseId, read, SYSTEM_PROMPT, prompt, individualSchema);
-    for (const applicant of result.data.applicants) {
-      addPerson(people, applicant.name, null);
+    for (const doc of result.data.documents) {
+      const key = normalizeName(doc.primaryBorrowerName);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      addPerson(people, doc.primaryBorrowerName, null);
     }
     return people;
   }
