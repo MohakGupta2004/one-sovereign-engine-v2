@@ -8,6 +8,7 @@ import {
   InMemoryExtractRepository,
   InMemoryFinancialRecordRepository,
   InMemoryPropertyRepository,
+  brokerAuth,
   createTestApp,
 } from './helpers/test-app';
 
@@ -38,11 +39,15 @@ describe('executive summary', () => {
   it('rejects an invalid id and returns 404 for a missing case', async () => {
     const app = createTestApp();
 
-    const invalid = await request(app).get('/api/v1/executive-summary/not-a-uuid');
+    const invalid = await request(app)
+      .get('/api/v1/executive-summary/not-a-uuid')
+      .set('Authorization', brokerAuth());
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe('invalid_id');
 
-    const missing = await request(app).get(`/api/v1/executive-summary/${MISSING_ID}`);
+    const missing = await request(app)
+      .get(`/api/v1/executive-summary/${MISSING_ID}`)
+      .set('Authorization', brokerAuth());
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe('case_not_found');
   });
@@ -52,7 +57,9 @@ describe('executive summary', () => {
     const app = createTestApp({ extract });
     const caseRow = await extract.createCase({ caseName: 'Smith purchase', noOfApplicant: 1 });
 
-    const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+      .set('Authorization', brokerAuth());
 
     expect(response.status).toBe(200);
     expect(response.body.case.caseName).toBe('Smith purchase');
@@ -83,7 +90,9 @@ describe('executive summary', () => {
       ]),
     );
 
-    const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+      .set('Authorization', brokerAuth());
 
     expect(response.status).toBe(200);
     expect(response.body.case.caseName).toBe('Smith purchase');
@@ -117,7 +126,9 @@ describe('executive summary', () => {
       { applicationId: application.applicationId, annualIncome: 75000, taxYear: 2024 },
     ]);
 
-    const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+      .set('Authorization', brokerAuth());
 
     expect(response.status).toBe(200);
     expect(response.body.applicants[0].role).toBe('INDIVIDUAL');
@@ -140,7 +151,9 @@ describe('executive summary', () => {
       { name: 'Jane Doe', assignmentRole: 'ASSIGNEE' },
     ]);
 
-    const response = await request(app).get(`/api/v1/executive-summary/${caseRow.caseId}`);
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+      .set('Authorization', brokerAuth());
 
     expect(response.status).toBe(200);
     expect(response.body.applicants[0].assignmentRole).toBe('ASSIGNOR');
@@ -185,10 +198,14 @@ describe('executive summary', () => {
       ]),
     );
 
-    const firstResponse = await request(app).get(`/api/v1/executive-summary/${firstCase.caseId}`);
+    const firstResponse = await request(app)
+      .get(`/api/v1/executive-summary/${firstCase.caseId}`)
+      .set('Authorization', brokerAuth());
     expect(firstResponse.body.applicants[0].combinedAnnualIncome).toBe('60000');
 
-    const secondResponse = await request(app).get(`/api/v1/executive-summary/${secondCase.caseId}`);
+    const secondResponse = await request(app)
+      .get(`/api/v1/executive-summary/${secondCase.caseId}`)
+      .set('Authorization', brokerAuth());
     expect(secondResponse.body.applicants[0].combinedAnnualIncome).toBeNull();
   });
 
@@ -216,7 +233,9 @@ describe('executive summary', () => {
       valuation: 'TBC',
     });
 
-    const response = await request(app).get(`/api/v1/executive-summary/${firstCase.caseId}`);
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${firstCase.caseId}`)
+      .set('Authorization', brokerAuth());
 
     expect(response.status).toBe(200);
     expect(response.body.properties).toHaveLength(1);

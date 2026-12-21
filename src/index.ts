@@ -5,6 +5,8 @@ import { createContainer } from './container';
 // Bun loads .env into process.env on its own.
 const config = loadConfig(process.env);
 const container = createContainer(config);
+// Creates the first broker login if there is none yet.
+await container.authService.ensureBroker();
 const app = createApp(container);
 const logger = container.logger;
 

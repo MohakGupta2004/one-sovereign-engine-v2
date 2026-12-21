@@ -22,6 +22,18 @@ enum PurchaseType {
   ASSIGNMENT
 }
 
+enum CaseStatus {
+  NEW
+  OLD
+  PROCESSING
+}
+
+enum IntakeDecision {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model Case {
   caseId              String          @id @default(uuid(7)) @map("case_id") @db.Uuid
   caseName            String          @map("case_name")
@@ -34,9 +46,14 @@ model Case {
   requestedLoanAmount Decimal?        @map("requested_loan_amount") @db.Decimal(12, 2)
   // Total USD spent on AI calls for this case (all extraction APIs added together).
   aiCost              Decimal         @default(0) @map("ai_cost") @db.Decimal(12, 6)
+  status              CaseStatus      @default(OLD) @map("status")
+  borrowerId          String?         @map("borrower_id") @db.Uuid
 
   applications Application[]
   properties   Property[]
+  borrower     Borrower?      @relation(fields: [borrowerId], references: [borrowerId])
+  conversation Conversation?
+  intake       CaseIntake?
 
   @@map("case")
 }
@@ -107,4 +124,92 @@ model Property {
   case Case @relation(fields: [caseId], references: [caseId])
 
   @@map("property")
+}
+
+
+// The single admin login. No relations to anything.
+model Broker {
+  brokerId     String   @id @default(uuid(7)) @map("broker_id") @db.Uuid
+  username     String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+  @@map("broker")
+}
+
+model Borrower {
+  borrowerId   String   @id @default(uuid(7)) @map("borrower_id") @db.Uuid
+  username     String   @unique
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  email        String   @unique
+  phone        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  conversations Conversation[]
+  cases         Case[]
+  intakes       CaseIntake[]
+  @@map("borrower")
+}
+
+// One chat thread. messages and lead are stored as the chatbot sends them.
+model Conversation {
+  conversationId String   @id @map("conversation_id")   // id made by the chatbot, max 64 chars
+  borrowerId     String   @map("borrower_id") @db.Uuid
+  title          String
+  messages       Json     @default("[]")
+  lead           Json?
+  caseId         String?  @unique @map("case_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  borrower Borrower @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
+  case     Case?    @relation(fields: [caseId], references: [caseId], onDelete: SetNull)
+  @@map("conversation")
+}
+
+// What the chatbot extracted for a case. Every fact is nullable: null = not known.
+// Field names mirror LeadFacts in the chatbot (OneSovereignBorrowerInterface/lib/sova/lead.ts).
+model CaseIntake {
+  caseId     String @id @map("case_id") @db.Uuid
+  borrowerId String @map("borrower_id") @db.Uuid
+
+  situation             String?
+  referralSource        String?  @map("referral_source")
+  transactionType       String?  @map("transaction_type")    // purchase | refinance
+  propertyCity          String?  @map("property_city")
+  propertyProvince      String?  @map("property_province")
+  propertyType          String?  @map("property_type")       // detached | semi_detached | townhouse | condo | multi_unit | land | other
+  propertyValue         Decimal? @map("property_value") @db.Decimal(14, 2)
+  valuationSource       String?  @map("valuation_source")
+  downPayment           Decimal? @map("down_payment") @db.Decimal(14, 2)
+  hasPurchaseContract   Boolean? @map("has_purchase_contract")
+  subjectRemovalDate    String?  @map("subject_removal_date")
+  lookingDuration       String?  @map("looking_duration")
+  mortgages             Json?
+  refinanceReason       String?  @map("refinance_reason")
+  paymentsUpToDate      Boolean? @map("payments_up_to_date")
+  spokeToBankOrBroker   Boolean? @map("spoke_to_bank_or_broker")
+  bankFeedback          String?  @map("bank_feedback")
+  canAddFunds           Boolean? @map("can_add_funds")
+  additionalFunds       Decimal? @map("additional_funds") @db.Decimal(14, 2)
+  additionalFundsSource String?  @map("additional_funds_source")
+  hasOtherProperties    Boolean? @map("has_other_properties")
+  otherProperties       Json?    @map("other_properties")
+  fullName              String?  @map("full_name")
+  phone                 String?
+  email                 String?
+  notes                 String?
+  // The chatbot's own suggestion (made by its rules, not the model): specialist | conventional | shortfall | declined
+  outcome               String?
+  outcomeReason         String?  @map("outcome_reason")
+
+  decision  IntakeDecision @default(PENDING)
+  decidedAt DateTime?      @map("decided_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  case     Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  borrower Borrower @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
+  @@map("case_intake")
 }

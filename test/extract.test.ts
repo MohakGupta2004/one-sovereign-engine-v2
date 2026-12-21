@@ -10,7 +10,7 @@ import {
   type PurchaseType,
   type TransactionType,
 } from '../src/generated/prisma/client';
-import { InMemoryPropertyRepository, createTestApp } from './helpers/test-app';
+import { InMemoryPropertyRepository, brokerAuth, createTestApp } from './helpers/test-app';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
@@ -65,6 +65,7 @@ async function createCase(
 ) {
   const response = await request(app)
     .post('/api/v1/extract/cases')
+    .set('Authorization', brokerAuth())
     .send({ caseName: 'Smith purchase', noOfApplicant, ...options });
   return response.body.caseId as string;
 }
@@ -146,6 +147,7 @@ describe('extract cases', () => {
   it('creates a case and returns only the id', async () => {
     const response = await request(createTestApp())
       .post('/api/v1/extract/cases')
+      .set('Authorization', brokerAuth())
       .send({ caseName: 'Smith purchase', noOfApplicant: 2 });
 
     expect(response.status).toBe(201);
@@ -155,23 +157,31 @@ describe('extract cases', () => {
   it('saves the deal type and defaults a case to a land purchase', async () => {
     const app = createTestApp();
 
-    const house = await request(app).post('/api/v1/extract/cases').send({
-      caseName: 'House assignment',
-      noOfApplicant: 2,
-      dealType: 'HOUSE',
-      purchaseType: 'ASSIGNMENT',
-    });
+    const house = await request(app)
+      .post('/api/v1/extract/cases')
+      .set('Authorization', brokerAuth())
+      .send({
+        caseName: 'House assignment',
+        noOfApplicant: 2,
+        dealType: 'HOUSE',
+        purchaseType: 'ASSIGNMENT',
+      });
     expect(house.status).toBe(201);
 
-    const houseRow = await request(app).get(`/api/v1/extract/cases/${house.body.caseId}`);
+    const houseRow = await request(app)
+      .get(`/api/v1/extract/cases/${house.body.caseId}`)
+      .set('Authorization', brokerAuth());
     expect(houseRow.body.dealType).toBe('HOUSE');
     expect(houseRow.body.purchaseType).toBe('ASSIGNMENT');
 
     const plain = await request(app)
       .post('/api/v1/extract/cases')
+      .set('Authorization', brokerAuth())
       .send({ caseName: 'Land purchase', noOfApplicant: 1 });
 
-    const plainRow = await request(app).get(`/api/v1/extract/cases/${plain.body.caseId}`);
+    const plainRow = await request(app)
+      .get(`/api/v1/extract/cases/${plain.body.caseId}`)
+      .set('Authorization', brokerAuth());
     expect(plainRow.body.dealType).toBe('LAND');
     expect(plainRow.body.transactionType).toBe('PURCHASE');
     expect(plainRow.body.purchaseType).toBe('INDIVIDUAL');
@@ -180,6 +190,7 @@ describe('extract cases', () => {
   it('rejects an invalid create body', async () => {
     const response = await request(createTestApp())
       .post('/api/v1/extract/cases')
+      .set('Authorization', brokerAuth())
       .send({ caseName: '', noOfApplicant: 0 });
 
     expect(response.status).toBe(400);
@@ -190,12 +201,14 @@ describe('extract cases', () => {
     const app = createTestApp();
     const caseId = await createCase(app, 2);
 
-    const list = await request(app).get('/api/v1/extract/cases');
+    const list = await request(app).get('/api/v1/extract/cases').set('Authorization', brokerAuth());
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(1);
     expect(list.body[0].caseName).toBe('Smith purchase');
 
-    const single = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const single = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(single.status).toBe(200);
     expect(single.body.caseId).toBe(caseId);
   });
@@ -204,13 +217,16 @@ describe('extract cases', () => {
     const app = createTestApp();
     const caseId = await createCase(app, 2);
 
-    const response = await request(app).patch(`/api/v1/extract/cases/${caseId}`).send({
-      caseName: 'New name',
-      noOfApplicant: 3,
-      completionDate: '2027-01-02',
-      serviceCost: 1500,
-      requestedLoanAmount: 450000,
-    });
+    const response = await request(app)
+      .patch(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth())
+      .send({
+        caseName: 'New name',
+        noOfApplicant: 3,
+        completionDate: '2027-01-02',
+        serviceCost: 1500,
+        requestedLoanAmount: 450000,
+      });
 
     expect(response.status).toBe(200);
     expect(response.body.caseName).toBe('New name');
@@ -223,25 +239,36 @@ describe('extract cases', () => {
     const caseId = await createCase(app, 1);
     await uploadApplications(app, caseId);
 
-    const deleted = await request(app).delete(`/api/v1/extract/cases/${caseId}`);
+    const deleted = await request(app)
+      .delete(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(deleted.status).toBe(204);
 
-    const missing = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const missing = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe('case_not_found');
 
-    const applications = await request(app).get(`/api/v1/extract/applications?case_id=${caseId}`);
+    const applications = await request(app)
+      .get(`/api/v1/extract/applications?case_id=${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(applications.body).toEqual([]);
   });
 
   it('returns 404 for a missing case', async () => {
     const app = createTestApp();
 
-    const get = await request(app).get(`/api/v1/extract/cases/${MISSING_ID}`);
+    const get = await request(app)
+      .get(`/api/v1/extract/cases/${MISSING_ID}`)
+      .set('Authorization', brokerAuth());
     const patch = await request(app)
       .patch(`/api/v1/extract/cases/${MISSING_ID}`)
+      .set('Authorization', brokerAuth())
       .send({ caseName: 'x' });
-    const remove = await request(app).delete(`/api/v1/extract/cases/${MISSING_ID}`);
+    const remove = await request(app)
+      .delete(`/api/v1/extract/cases/${MISSING_ID}`)
+      .set('Authorization', brokerAuth());
 
     expect(get.status).toBe(404);
     expect(patch.status).toBe(404);
@@ -250,7 +277,9 @@ describe('extract cases', () => {
   });
 
   it('rejects an invalid id', async () => {
-    const response = await request(createTestApp()).get('/api/v1/extract/cases/not-a-uuid');
+    const response = await request(createTestApp())
+      .get('/api/v1/extract/cases/not-a-uuid')
+      .set('Authorization', brokerAuth());
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('invalid_id');
   });
@@ -261,11 +290,14 @@ async function uploadApplications(app: ReturnType<typeof createTestApp>, caseId:
 
   return request(app)
     .post(`/api/v1/extract/applications?case_id=${caseId}`)
+    .set('Authorization', brokerAuth())
     .attach('applications', pdf, { filename: 'application.pdf', contentType: 'application/pdf' });
 }
 
 async function listApplications(app: ReturnType<typeof createTestApp>, caseId: string) {
-  return request(app).get(`/api/v1/extract/applications?case_id=${caseId}`);
+  return request(app)
+    .get(`/api/v1/extract/applications?case_id=${caseId}`)
+    .set('Authorization', brokerAuth());
 }
 
 describe('extract applications', () => {
@@ -295,6 +327,7 @@ describe('extract applications', () => {
 
     const response = await request(app)
       .post(`/api/v1/extract/applications?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('applications[]', pdf, { filename: 'a.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
@@ -403,7 +436,9 @@ describe('extract applications', () => {
     const app = createTestApp({ ai: fakeApplicantsAi([]) });
     const caseId = await createCase(app, 1);
 
-    const response = await request(app).post(`/api/v1/extract/applications?case_id=${caseId}`);
+    const response = await request(app)
+      .post(`/api/v1/extract/applications?case_id=${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('no_files');
   });
@@ -424,6 +459,7 @@ describe('extract applications', () => {
 
     const response = await request(app)
       .post(`/api/v1/extract/applications?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('applications', Buffer.from('hello'), {
         filename: 'a.txt',
         contentType: 'text/plain',
@@ -442,21 +478,28 @@ describe('extract applications', () => {
     const created = await uploadApplications(app, caseId);
     const applicationId = created.body[0].applicationId;
 
-    const got = await request(app).get(`/api/v1/extract/applications/${applicationId}`);
+    const got = await request(app)
+      .get(`/api/v1/extract/applications/${applicationId}`)
+      .set('Authorization', brokerAuth());
     expect(got.status).toBe(200);
     expect(got.body.name).toBe('John Smith');
 
     const updated = await request(app)
       .patch(`/api/v1/extract/applications/${applicationId}`)
+      .set('Authorization', brokerAuth())
       .send({ name: 'John A. Smith', annualIncome: 90000, creditScore: 700 });
     expect(updated.status).toBe(200);
     expect(updated.body.name).toBe('John A. Smith');
     expect(updated.body.creditScore).toBe(700);
 
-    const deleted = await request(app).delete(`/api/v1/extract/applications/${applicationId}`);
+    const deleted = await request(app)
+      .delete(`/api/v1/extract/applications/${applicationId}`)
+      .set('Authorization', brokerAuth());
     expect(deleted.status).toBe(204);
 
-    const missing = await request(app).get(`/api/v1/extract/applications/${applicationId}`);
+    const missing = await request(app)
+      .get(`/api/v1/extract/applications/${applicationId}`)
+      .set('Authorization', brokerAuth());
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe('application_not_found');
   });
@@ -464,11 +507,16 @@ describe('extract applications', () => {
   it('returns 404 for a missing application', async () => {
     const app = createTestApp();
 
-    const get = await request(app).get(`/api/v1/extract/applications/${MISSING_ID}`);
+    const get = await request(app)
+      .get(`/api/v1/extract/applications/${MISSING_ID}`)
+      .set('Authorization', brokerAuth());
     const patch = await request(app)
       .patch(`/api/v1/extract/applications/${MISSING_ID}`)
+      .set('Authorization', brokerAuth())
       .send({ name: 'x' });
-    const remove = await request(app).delete(`/api/v1/extract/applications/${MISSING_ID}`);
+    const remove = await request(app)
+      .delete(`/api/v1/extract/applications/${MISSING_ID}`)
+      .set('Authorization', brokerAuth());
 
     expect(get.status).toBe(404);
     expect(patch.status).toBe(404);
@@ -476,7 +524,9 @@ describe('extract applications', () => {
   });
 
   it('needs case_id to list applications', async () => {
-    const response = await request(createTestApp()).get('/api/v1/extract/applications');
+    const response = await request(createTestApp())
+      .get('/api/v1/extract/applications')
+      .set('Authorization', brokerAuth());
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('invalid_id');
   });
@@ -500,6 +550,7 @@ describe('extract cps', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
@@ -508,11 +559,15 @@ describe('extract cps', () => {
     expect(Number(response.body[0].purchasePrice)).toBe(800000);
     expect(Number(response.body[0].depositGiven)).toBe(40000);
 
-    const cost = await request(app).get(`/api/v1/extract/cases/${caseId}/ai-cost`);
+    const cost = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}/ai-cost`)
+      .set('Authorization', brokerAuth());
     expect(cost.status).toBe(200);
     expect(Number(cost.body.aiCost)).toBeGreaterThan(0);
 
-    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate.startsWith('2027-03-15')).toBe(true);
   });
 
@@ -526,15 +581,19 @@ describe('extract cps', () => {
     await seedProperty(propertyRepository, caseId, '123 Main Street');
     await request(app)
       .patch(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth())
       .send({ completionDate: '2027-01-02' });
 
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
-    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate.startsWith('2027-01-02')).toBe(true);
   });
 
@@ -550,13 +609,16 @@ describe('extract cps', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(422);
     expect(response.body.error.code).toBe('invalid_completion_date');
     const rows = await propertyRepository.listByCase(caseId);
     expect(rows[0].purchasePrice).toBeNull();
-    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate).toBeNull();
   });
 
@@ -574,10 +636,13 @@ describe('extract cps', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
-    const caseResponse = await request(app).get(`/api/v1/extract/cases/${caseId}`);
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate.startsWith('2027-04-01')).toBe(true);
   });
 
@@ -593,6 +658,7 @@ describe('extract cps', () => {
     const png = await createCanvas(10, 10).encode('png');
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', png, { filename: 'cps.png', contentType: 'image/png' });
 
     expect(response.status).toBe(201);
@@ -611,6 +677,7 @@ describe('extract cps', () => {
     const pdf = await createTextPdf(SIGNATURE_STAMP_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
@@ -625,6 +692,7 @@ describe('extract cps', () => {
 
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(409);
@@ -640,6 +708,7 @@ describe('extract cps', () => {
 
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(409);
@@ -659,6 +728,7 @@ describe('extract cps', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(422);
@@ -674,7 +744,9 @@ describe('extract cps', () => {
     const app = createTestApp({ ai });
     const caseId = await createCase(app, 1);
 
-    const response = await request(app).post(`/api/v1/extract/cps?case_id=${caseId}`);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth());
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('no_files');
   });
@@ -698,6 +770,7 @@ describe('extract properties', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const first = await request(app)
       .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
 
     expect(first.status).toBe(201);
@@ -706,6 +779,7 @@ describe('extract properties', () => {
 
     const second = await request(app)
       .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('appraisal', pdf, { filename: 'appraisal-2.pdf', contentType: 'application/pdf' });
 
     expect(second.status).toBe(201);
@@ -722,6 +796,7 @@ describe('extract properties', () => {
 
     const response = await request(app)
       .patch(`/api/v1/extract/properties/${property.propertyId}`)
+      .set('Authorization', brokerAuth())
       .send({ purchasePrice: 500000, depositGiven: 50000 });
 
     expect(response.status).toBe(200);
@@ -744,6 +819,7 @@ describe('extract properties', () => {
     const pdf = await createTextPdf(CPS_PDF_TEXT);
     const response = await request(app)
       .post(`/api/v1/extract/appraisal?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
       .attach('appraisal', pdf, { filename: 'appraisal.pdf', contentType: 'application/pdf' });
 
     expect(response.status).toBe(201);
@@ -756,18 +832,28 @@ describe('extract properties', () => {
 
     const created = await request(app)
       .post('/api/v1/extract/properties')
+      .set('Authorization', brokerAuth())
       .send({ caseId, proposedAddress: '123 Main Street' });
     expect(created.status).toBe(201);
     expect(created.body.valuation).toBe('TBC');
 
     const url = `/api/v1/extract/properties/${created.body.propertyId}`;
-    const updated = await request(app).patch(url).send({ valuation: 900000 });
+    const updated = await request(app)
+      .patch(url)
+      .set('Authorization', brokerAuth())
+      .send({ valuation: 900000 });
     expect(updated.body.valuation).toBe('900000');
 
-    const withSymbol = await request(app).patch(url).send({ valuation: '$900,000' });
+    const withSymbol = await request(app)
+      .patch(url)
+      .set('Authorization', brokerAuth())
+      .send({ valuation: '$900,000' });
     expect(withSymbol.status).toBe(400);
 
-    const cleared = await request(app).patch(url).send({ valuation: null });
+    const cleared = await request(app)
+      .patch(url)
+      .set('Authorization', brokerAuth())
+      .send({ valuation: null });
     expect(cleared.body.valuation).toBe('TBC');
   });
 });

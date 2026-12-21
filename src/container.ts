@@ -2,6 +2,15 @@ import { type AiClient, OpenAiClient } from './ai/openai-client';
 import type { Config } from './config';
 import { createPrismaClient } from './db/prisma';
 import { createLogger } from './logger';
+import { AuthController } from './modules/auth/auth.controller';
+import { type AuthRepository, PrismaAuthRepository } from './modules/auth/auth.repository';
+import { AuthService } from './modules/auth/auth.service';
+import { BorrowerController } from './modules/borrower/borrower.controller';
+import {
+  type BorrowerRepository,
+  PrismaBorrowerRepository,
+} from './modules/borrower/borrower.repository';
+import { BorrowerService } from './modules/borrower/borrower.service';
 import { ApplicationController } from './modules/extract/application.controller';
 import { ApplicationService } from './modules/extract/application.service';
 import { CaseController } from './modules/extract/case.controller';
@@ -31,6 +40,9 @@ import {
   type PropertyRepository,
 } from './modules/extract/property.repository';
 import { PropertyService } from './modules/extract/property.service';
+import { IntakeController } from './modules/intake/intake.controller';
+import { type IntakeRepository, PrismaIntakeRepository } from './modules/intake/intake.repository';
+import { IntakeService } from './modules/intake/intake.service';
 import { SummaryController } from './modules/summary/summary.controller';
 import { SummaryService } from './modules/summary/summary.service';
 
@@ -40,6 +52,9 @@ export type Overrides = {
   financialRecord?: FinancialRecordRepository;
   property?: PropertyRepository;
   ai?: AiClient;
+  auth?: AuthRepository;
+  borrower?: BorrowerRepository;
+  intake?: IntakeRepository;
 };
 
 // The one place that creates objects. Every class gets what it needs through its constructor.
@@ -66,6 +81,20 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
 
   let propertyRepository: PropertyRepository = new PrismaPropertyRepository(prisma);
   if (overrides.property) propertyRepository = overrides.property;
+
+  let authRepository: AuthRepository = new PrismaAuthRepository(prisma);
+  if (overrides.auth) authRepository = overrides.auth;
+
+  let borrowerRepository: BorrowerRepository = new PrismaBorrowerRepository(prisma);
+  if (overrides.borrower) borrowerRepository = overrides.borrower;
+
+  let intakeRepository: IntakeRepository = new PrismaIntakeRepository(prisma);
+  if (overrides.intake) intakeRepository = overrides.intake;
+
+  const authService = new AuthService(authRepository, config);
+  const authController = new AuthController(authService);
+  const borrowerController = new BorrowerController(new BorrowerService(borrowerRepository));
+  const intakeController = new IntakeController(new IntakeService(intakeRepository));
 
   const caseService = new CaseService(extractRepository);
   const applicationService = new ApplicationService(extractRepository);
@@ -101,6 +130,10 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     logger,
     prisma,
     ai,
+    authService,
+    authController,
+    borrowerController,
+    intakeController,
     caseController,
     applicationController,
     financialRecordController,

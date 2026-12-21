@@ -7,7 +7,11 @@ import { pinoHttp } from 'pino-http';
 
 import type { Container } from './container';
 import { errorHandler, notFound } from './middleware/error-handler';
+import { authRoutes } from './modules/auth/auth.routes';
+import { requireRole } from './modules/auth/require-auth';
+import { borrowerRoutes } from './modules/borrower/borrower.routes';
 import { extractRoutes } from './modules/extract/extract.routes';
+import { intakeRoutes } from './modules/intake/intake.routes';
 import { summaryRoutes } from './modules/summary/summary.routes';
 
 export function createApp(container: Container) {
@@ -31,13 +35,20 @@ export function createApp(container: Container) {
   app.use(helmet());
   app.use(cors({ origin: container.config.CORS_ORIGIN, credentials: true }));
   app.use(compression() as unknown as express.RequestHandler);
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/v1/health', (req, res) => {
     res.json({ status: 'ok' });
   });
+  const secret = container.config.JWT_SECRET;
+  const brokerOnly = requireRole(secret, 'broker');
+
+  app.use('/api/v1/auth', authRoutes(container.authController, secret));
+  app.use('/api/v1/borrower', borrowerRoutes(container.borrowerController, secret));
+  app.use('/api/v1/intakes', brokerOnly, intakeRoutes(container.intakeController));
   app.use(
     '/api/v1/extract',
+    brokerOnly,
     extractRoutes(
       container.caseController,
       container.applicationController,
@@ -46,7 +57,7 @@ export function createApp(container: Container) {
       container.extractControllers,
     ),
   );
-  app.use('/api/v1/executive-summary', summaryRoutes(container.summaryController));
+  app.use('/api/v1/executive-summary', brokerOnly, summaryRoutes(container.summaryController));
 
   app.use(notFound);
   app.use(errorHandler);
