@@ -8,6 +8,7 @@ const MIN_APPLICANTS = 1;
 const dealTypeSchema = z.enum(['LAND', 'HOUSE']);
 const transactionTypeSchema = z.enum(['PURCHASE', 'REFINANCE']);
 const purchaseTypeSchema = z.enum(['INDIVIDUAL', 'ASSIGNMENT']);
+const caseStatusSchema = z.enum(['NEW', 'OLD', 'PROCESSING']);
 const assignmentRoleSchema = z.enum(['ASSIGNOR', 'ASSIGNEE']);
 
 // Canadian bureau scores (Equifax, TransUnion) run 300-900.
@@ -31,6 +32,7 @@ export const updateCaseSchema = z.object({
   completionDate: z.coerce.date().optional(),
   serviceCost: z.number().nonnegative().optional(),
   requestedLoanAmount: z.number().nonnegative().optional(),
+  status: caseStatusSchema.optional(),
 });
 
 export const updateApplicationSchema = z.object({

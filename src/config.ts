@@ -7,9 +7,12 @@ const ConfigSchema = z.object({
   // Browser origins allowed to call the API (comma-separated).
   CORS_ORIGIN: z
     .string()
-    .default('http://localhost:3001')
+    .default('http://localhost:3001,http://localhost:3002')
     .transform((value) => value.split(',').map((origin) => origin.trim())),
   DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(16),
+  BROKER_USERNAME: z.string().min(1).default('admin'),
+  BROKER_DEFAULT_PASSWORD: z.string().min(8).default('ChangeMe123!'),
   // Optional so the app starts without it; the AI client is then not created.
   OPENAI_API_KEY: z.string().min(1).optional(),
 });

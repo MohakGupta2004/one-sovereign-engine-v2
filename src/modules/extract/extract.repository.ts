@@ -74,6 +74,8 @@ export class PrismaExtractRepository implements ExtractRepository {
       this.prisma.financialRecord.deleteMany({ where: ofCase }),
       this.prisma.application.deleteMany({ where: { caseId } }),
       this.prisma.property.deleteMany({ where: { caseId } }),
+      this.prisma.caseIntake.deleteMany({ where: { caseId } }),
+      this.prisma.conversation.updateMany({ where: { caseId }, data: { caseId: null } }),
       this.prisma.case.delete({ where: { caseId } }),
     ]);
   }

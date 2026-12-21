@@ -27,6 +27,8 @@ export class InMemoryExtractRepository implements ExtractRepository {
       serviceCost: null,
       requestedLoanAmount: null,
       aiCost: new Prisma.Decimal(0),
+      status: 'OLD',
+      borrowerId: null,
     };
     this.cases.push(row);
     return row;
@@ -57,6 +59,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
     if (data.requestedLoanAmount !== undefined) {
       row.requestedLoanAmount = new Prisma.Decimal(data.requestedLoanAmount);
     }
+    if (data.status !== undefined) row.status = data.status;
     return row;
   }
 

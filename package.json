@@ -24,6 +24,7 @@
     "dotenv": "^16.4.5",
     "express": "^5",
     "helmet": "^8.0.0",
+    "libphonenumber-js": "^1.13.19",
     "multer": "^2.5.0",
     "openai": "^7.71.0",
     "pdf-lib": "^1.17.1",

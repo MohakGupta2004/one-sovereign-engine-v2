@@ -1,0 +1,43 @@
+import type { Request, Response } from 'express';
+
+import { AppError } from '../../errors/app-error';
+import { parseId } from '../extract/extract.schemas';
+import type { IntakeService } from './intake.service';
+
+function parseDecision(value: unknown) {
+  if (value === undefined) return undefined;
+  if (value === 'PENDING' || value === 'APPROVED' || value === 'REJECTED') return value;
+  throw new AppError(400, 'invalid_query', 'decision must be PENDING, APPROVED or REJECTED.');
+}
+
+export class IntakeController {
+  private intakeService: IntakeService;
+
+  constructor(intakeService: IntakeService) {
+    this.intakeService = intakeService;
+  }
+
+  listIntakes = async (req: Request, res: Response) => {
+    const decision = parseDecision(req.query.decision);
+    const rows = await this.intakeService.list(decision);
+    res.json(rows);
+  };
+
+  getIntake = async (req: Request, res: Response) => {
+    const caseId = parseId(req.params.caseId, 'caseId');
+    const row = await this.intakeService.get(caseId);
+    res.json(row);
+  };
+
+  rejectIntake = async (req: Request, res: Response) => {
+    const caseId = parseId(req.params.caseId, 'caseId');
+    const row = await this.intakeService.reject(caseId);
+    res.json(row);
+  };
+
+  approveIntake = async (req: Request, res: Response) => {
+    const caseId = parseId(req.params.caseId, 'caseId');
+    const result = await this.intakeService.approve(caseId);
+    res.json(result);
+  };
+}

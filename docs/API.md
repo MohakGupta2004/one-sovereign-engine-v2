@@ -352,3 +352,59 @@ Build:
 Use a typed API client (TypeScript types written from the shapes in the docs), one function per
 endpoint, and a single error helper. Keep components simple and readable.
 ```
+
+---
+
+## Auth, borrower chat and intake review
+
+### Auth
+
+Send `Authorization: Bearer <token>` on every request except health and the register/login routes.
+Tokens last 7 days. Missing or bad token → `401 unauthorized`. Wrong role → `403 forbidden`.
+
+| Route                                                                                      | Who      | Result                                                                                |
+| ------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------- |
+| `POST /auth/borrower/register` `{ username, firstName, lastName, email, phone, password }` | public   | `201 { token, borrower }`. Errors: `409 email_taken`, `username_taken`, `phone_taken` |
+| `POST /auth/borrower/login` `{ identifier, password }` (identifier = email or phone)       | public   | `{ token, borrower }`. Wrong data → `401 invalid_credentials`                         |
+| `GET /auth/borrower/me`                                                                    | borrower | `borrower`                                                                            |
+| `POST /auth/broker/login` `{ username, password }`                                         | public   | `{ token }`. Wrong data → `401 invalid_credentials`                                   |
+| `GET /auth/broker/me`                                                                      | broker   | `{ brokerId, username }`                                                              |
+| `POST /auth/broker/password` `{ currentPassword, newPassword }`                            | broker   | `204`                                                                                 |
+
+The first broker is created at server start from `BROKER_USERNAME` / `BROKER_DEFAULT_PASSWORD`.
+All `/extract/*`, `/executive-summary/*` and `/intakes/*` routes need the **broker** token.
+
+### Borrower endpoints (borrower token)
+
+- `GET /borrower/conversations` → `[{ conversationId, title, caseId, createdAt, updatedAt }]`, newest first.
+- `GET /borrower/conversations/:conversationId` → summary plus `messages` and `lead`. `404 conversation_not_found`.
+- `PUT /borrower/conversations/:conversationId` `{ title, messages[], lead | null }` → saves (creates or updates) and returns the summary.
+- `DELETE /borrower/conversations/:conversationId` → `204`. The case stays.
+- `POST /borrower/cases` `{ conversationId, caseName, transactionType?, dealType? }` → `201 { caseId, created: true }`,
+  or `200 { caseId, created: false }` when the conversation already has a case. New cases have `status: "NEW"`.
+- `PUT /borrower/cases/:caseId/intake` → send any of the intake facts (`null` = not known). Keys left out are not changed.
+  `404 case_not_found`, `409 intake_locked` once the broker has decided.
+
+### Intake endpoints (broker token)
+
+An intake is what the chatbot extracted for a case, plus `borrower` and `case: { caseId, caseName, status }`.
+
+- `GET /intakes?decision=PENDING|APPROVED|REJECTED` → list, newest first.
+- `GET /intakes/:caseId` → one intake. `404 intake_not_found`.
+- `POST /intakes/:caseId/reject` → decision `REJECTED`, case status `OLD`.
+- `POST /intakes/:caseId/approve` → `{ intake, applied: string[] }`. Decision `APPROVED`, case status `PROCESSING`.
+  Both return `409 intake_locked` if the intake was already decided.
+
+### Case `status`
+
+`NEW` (created by the chatbot) · `OLD` (default, or rejected) · `PROCESSING` (approved). Can also be changed with `PATCH /extract/cases/:caseId`.
+
+### What approve fills
+
+Only empty values are filled; null intake values are skipped.
+
+- `case.transactionType` from the intake (always set), `case.dealType` (`LAND` if property type is land, else `HOUSE`).
+- `case.requestedLoanAmount` (purchase only, if empty) = property value − down payment − additional funds, when above 0.
+- An application named after `fullName` (or the borrower's name) when the case has none.
+- A property from city + province when the case has none: purchase fills `purchasePrice` and `depositGiven`,
+  refinance fills `valuation`. An existing property only gets its empty `purchasePrice`, `depositGiven`, or `valuation` (when `TBC`).
