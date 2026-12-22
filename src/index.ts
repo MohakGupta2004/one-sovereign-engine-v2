@@ -7,6 +7,8 @@ const config = loadConfig(process.env);
 const container = createContainer(config);
 // Creates the first broker login if there is none yet.
 await container.authService.ensureBroker();
+// A step still RUNNING here was cut off by a restart.
+await container.pipelineService.failInterruptedSteps();
 const app = createApp(container);
 const logger = container.logger;
 

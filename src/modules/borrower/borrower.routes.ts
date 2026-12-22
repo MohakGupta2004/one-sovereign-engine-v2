@@ -1,9 +1,14 @@
 import { Router } from 'express';
 
 import { requireRole } from '../auth/require-auth';
+import type { DocumentController } from '../documents/document.controller';
 import type { BorrowerController } from './borrower.controller';
 
-export function borrowerRoutes(controller: BorrowerController, secret: string) {
+export function borrowerRoutes(
+  controller: BorrowerController,
+  documentController: DocumentController,
+  secret: string,
+) {
   const router = Router();
   router.use(requireRole(secret, 'borrower'));
 
@@ -14,6 +19,13 @@ export function borrowerRoutes(controller: BorrowerController, secret: string) {
 
   router.post('/cases', controller.createCase);
   router.put('/cases/:caseId/intake', controller.saveIntake);
+
+  router.get('/cases/:caseId/documents', documentController.listForBorrower);
+  router.post('/cases/:caseId/documents', documentController.createForBorrower);
+  router.post(
+    '/cases/:caseId/documents/:documentId/complete',
+    documentController.completeForBorrower,
+  );
 
   return router;
 }

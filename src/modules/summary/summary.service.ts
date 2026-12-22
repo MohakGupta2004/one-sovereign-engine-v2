@@ -8,12 +8,25 @@ import type {
 import { Prisma } from '../../generated/prisma/client';
 import { caseNotFound } from '../extract/extract.errors';
 import type { ExtractRepository } from '../extract/extract.repository';
+import { budgetListSchema, mortgageListSchema } from '../extract/extract.schemas';
 import type {
   ApplicantRef,
   FinancialRecordRepository,
   FinancialRecordView,
 } from '../extract/financial-record.repository';
 import type { PropertyRepository } from '../extract/property.repository';
+import {
+  type Figures,
+  type PropertyFacts,
+  asCompletedExGst,
+  buildingAge,
+  calculateFigures,
+  netWorthFromTotals,
+  propertyLoan,
+  sumKnown,
+  yearlyRent,
+} from './calculations';
+import { type Template, getTemplate } from './template';
 
 export type SummaryRole = 'PRIMARY' | 'SECONDARY' | 'INDIVIDUAL';
 
@@ -35,12 +48,29 @@ export type ApplicantSummary = {
   secondaryApplicants: ApplicantRef[];
   financialRecord: ApplicantFinancialRecord | null;
   combinedAnnualIncome: Prisma.Decimal | null;
+  netWorth: Prisma.Decimal | null;
+  netWorthSource: 'PNW' | 'APPLICATION' | null;
+};
+
+export type PropertySummary = Property & {
+  loanAmount: Prisma.Decimal | null;
+  age: number | null;
+  yearlyRent: Prisma.Decimal | null;
+  asCompletedExGst: Prisma.Decimal | null;
+};
+
+export type SummaryFigures = Figures & {
+  combinedAnnualIncome: Prisma.Decimal | null;
+  combinedMonthlyRent: Prisma.Decimal | null;
+  combinedYearlyRent: Prisma.Decimal | null;
 };
 
 export type ExecutiveSummary = {
   case: Case;
+  template: Template;
+  figures: SummaryFigures;
   applicants: ApplicantSummary[];
-  properties: Property[];
+  properties: PropertySummary[];
 };
 
 function findRecordOf(applicationId: string, views: FinancialRecordView[]) {
@@ -132,6 +162,16 @@ function buildApplicant(
     combinedAnnualIncome = addIncomes(application, secondaryApplicants, applications);
   }
 
+  let netWorth: Prisma.Decimal | null = null;
+  let netWorthSource: 'PNW' | 'APPLICATION' | null = null;
+  if (record !== null) {
+    netWorth = record.netWorth;
+    if (netWorth !== null) netWorthSource = 'PNW';
+  } else if (!isOnCombinedRecord(application.applicationId, views)) {
+    netWorth = netWorthFromTotals(application.totalAssets, application.totalLiabilities);
+    if (netWorth !== null) netWorthSource = 'APPLICATION';
+  }
+
   return {
     applicationId: application.applicationId,
     name: application.name,
@@ -144,6 +184,71 @@ function buildApplicant(
     secondaryApplicants,
     financialRecord,
     combinedAnnualIncome,
+    netWorth,
+    netWorthSource,
+  };
+}
+
+// A secondary on a PNW record is already counted in the primary's statement.
+function isOnCombinedRecord(applicationId: string, views: FinancialRecordView[]) {
+  return findPrimaryOf(applicationId, views) !== null;
+}
+
+function toPropertyFacts(property: Property): PropertyFacts {
+  return {
+    purchasePrice: property.purchasePrice,
+    valuation: property.valuation,
+    asCompletedValue: property.asCompletedValue,
+    asCompletedIncludesGst: property.asCompletedIncludesGst,
+    landValue: property.landValue,
+    existingMortgages: mortgageListSchema.parse(property.existingMortgages),
+  };
+}
+
+function buildPropertySummary(
+  property: Property,
+  caseRow: Case,
+  template: Template,
+): PropertySummary {
+  let loanAmount: Prisma.Decimal | null = null;
+  if (template === 'REFINANCE') {
+    loanAmount = propertyLoan(toPropertyFacts(property), caseRow.targetLtv);
+  }
+
+  return {
+    ...property,
+    loanAmount,
+    age: buildingAge(new Date().getFullYear(), property.yearBuilt, template),
+    yearlyRent: yearlyRent(property.monthlyRent),
+    asCompletedExGst: asCompletedExGst(property.asCompletedValue, property.asCompletedIncludesGst),
+  };
+}
+
+function buildFigures(
+  caseRow: Case,
+  template: Template,
+  applications: Application[],
+  properties: Property[],
+): SummaryFigures {
+  const figures = calculateFigures(
+    {
+      template,
+      targetLtv: caseRow.targetLtv,
+      landLtv: caseRow.landLtv,
+      costLtv: caseRow.costLtv,
+      requestedLoanAmount: caseRow.requestedLoanAmount,
+      constructionCost: caseRow.constructionCost,
+      constructionBudget: budgetListSchema.parse(caseRow.constructionBudget),
+    },
+    properties.map(toPropertyFacts),
+  );
+  const monthlyRent = sumKnown(properties.map((property) => property.monthlyRent));
+
+  return {
+    ...figures,
+    combinedAnnualIncome: sumKnown(applications.map((application) => application.annualIncome)),
+    combinedMonthlyRent: monthlyRent,
+    combinedYearlyRent: yearlyRent(monthlyRent),
   };
 }
 
@@ -175,6 +280,12 @@ export class SummaryService {
       applicants.push(buildApplicant(application, applications, views));
     }
 
-    return { case: caseRow, applicants, properties };
+    const template = getTemplate(caseRow.transactionType, caseRow.isConstruction);
+    const figures = buildFigures(caseRow, template, applications, properties);
+    const propertySummaries = properties.map((property) =>
+      buildPropertySummary(property, caseRow, template),
+    );
+
+    return { case: caseRow, template, figures, applicants, properties: propertySummaries };
   }
 }

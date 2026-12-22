@@ -13,7 +13,7 @@ import type {
 import { containsId, matchApplicant } from './applicant-matcher';
 import type { UploadedDoc } from './base.extractor';
 import type { Extractor } from './extractor';
-import { readSelectedPages, requireCaseDocsAndAi } from './universal.extractor';
+import { readSelectedPages, requireCaseDocsAndAi, selectAllPages } from './universal.extractor';
 
 const MODEL = 'gpt-5.4-mini';
 
@@ -46,16 +46,6 @@ const pnwSchema = z.object({
 });
 
 type PnwStatement = z.infer<typeof pnwSchema>['statements'][number];
-
-// Every page goes into one PDF so the model sees the form layout: in the text layer alone,
-// filled-in values (like the spouse name) often end up far from their labels.
-function selectAllPages(pageTexts: string[]): number[] {
-  const pageIndexes: number[] = [];
-  for (let pageIndex = 0; pageIndex < pageTexts.length; pageIndex++) {
-    pageIndexes.push(pageIndex);
-  }
-  return pageIndexes;
-}
 
 function buildPrompt(applicants: Application[], texts: string[], pageLabels: string[]): string {
   let prompt = 'Applicants on this case:';
@@ -104,6 +94,8 @@ export class PnwExtractor implements Extractor<FinancialRecordView[]> {
       throw new AppError(409, 'no_applicants', 'Extract the applicants for this case first.');
     }
 
+    // Every page goes into one PDF so the model sees the form layout: in the text layer alone,
+    // filled-in values (like the spouse name) often end up far from their labels.
     const read = await readSelectedPages(docs, selectAllPages);
     const prompt = buildPrompt(applicants, read.texts, read.pageLabels);
     const statements = await this.readStatements(ai, caseId, prompt, read.pdfBytes);

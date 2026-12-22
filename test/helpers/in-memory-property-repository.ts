@@ -1,9 +1,21 @@
-import { Prisma, type Property } from '../../src/generated/prisma/client';
+import type { Property } from '../../src/generated/prisma/client';
 import type {
   NewProperty,
   PropertyRepository,
   PropertyUpdate,
 } from '../../src/modules/extract/property.repository';
+import { applyUpdate } from './apply-update';
+
+const DECIMAL_KEYS = [
+  'purchasePrice',
+  'depositGiven',
+  'asCompletedValue',
+  'landValue',
+  'monthlyRent',
+  'lotSize',
+  'livingSpace',
+  'bathrooms',
+];
 
 export class InMemoryPropertyRepository implements PropertyRepository {
   private properties: Property[] = [];
@@ -31,6 +43,19 @@ export class InMemoryPropertyRepository implements PropertyRepository {
       purchasePrice: data.purchasePrice,
       depositGiven: data.depositGiven,
       valuation: data.valuation,
+      asCompletedValue: data.asCompletedValue ?? null,
+      asCompletedIncludesGst: data.asCompletedIncludesGst ?? null,
+      landValue: data.landValue ?? null,
+      monthlyRent: data.monthlyRent ?? null,
+      appraiser: data.appraiser ?? null,
+      tenant: data.tenant ?? null,
+      description: data.description ?? null,
+      lotSize: data.lotSize ?? null,
+      livingSpace: data.livingSpace ?? null,
+      yearBuilt: data.yearBuilt ?? null,
+      bedrooms: data.bedrooms ?? null,
+      bathrooms: data.bathrooms ?? null,
+      existingMortgages: data.existingMortgages ?? [],
       caseId,
     };
     this.properties.push(row);
@@ -41,17 +66,7 @@ export class InMemoryPropertyRepository implements PropertyRepository {
     const row = await this.find(propertyId);
     if (!row) throw new Error(`no property ${propertyId}`);
 
-    if (data.proposedAddress !== undefined) row.proposedAddress = data.proposedAddress;
-    if (data.legalAddress !== undefined) row.legalAddress = data.legalAddress;
-    if (data.purchasePrice !== undefined) {
-      if (data.purchasePrice === null) row.purchasePrice = null;
-      else row.purchasePrice = new Prisma.Decimal(data.purchasePrice);
-    }
-    if (data.depositGiven !== undefined) {
-      if (data.depositGiven === null) row.depositGiven = null;
-      else row.depositGiven = new Prisma.Decimal(data.depositGiven);
-    }
-    if (data.valuation !== undefined) row.valuation = data.valuation;
+    applyUpdate(row, data, DECIMAL_KEYS);
     return row;
   }
 

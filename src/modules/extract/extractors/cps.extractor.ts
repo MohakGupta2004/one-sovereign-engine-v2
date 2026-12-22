@@ -6,6 +6,7 @@ import type { AiClient, AiResult } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
 import type { Property } from '../../../generated/prisma/client';
 import type { ExtractRepository } from '../extract.repository';
+import type { CaseUpdateData } from '../extract.schemas';
 import type { PropertyRepository } from '../property.repository';
 import {
   type UploadedDoc,
@@ -34,6 +35,8 @@ Return one entry per property that has a contract:
 - purchase_price: the purchase price exactly as stated, as a number without currency symbols or commas. If an addendum, amendment or accepted counter-offer changes the price, use the latest agreed price.
 - deposits: every deposit amount the buyer pays toward this purchase, as numbers without currency symbols or commas (for example an initial deposit and a further deposit are two entries). If an addendum changes a deposit, use the latest agreed amount. Empty list if no deposit is stated.
 - completion_date: the Completion Date of the contract (the day the sale completes) in YYYY-MM-DD format. If an addendum, amendment or accepted counter-offer changes it, use the latest agreed date. Use null if no completion date is stated.
+- subject_removal_date: the date by which the buyer must remove their subjects (conditions), in YYYY-MM-DD format. Use the latest agreed date if it was extended. Use null if not stated.
+- purchaser_company: the buyer's legal name when the buyer is a company (Ltd., Inc., Corp., Holdings, limited partnership and so on). Use null when the buyers are people.
 BC contracts print the Completion, Possession and Adjustment dates next to each other, plus offer, acceptance and subject-removal dates; never use any date except the Completion Date as completion_date.
 Form-style contracts print labels and filled-in values in separate places, so a value can be far from its label: match each value to its label before using it.
 Never use the MLS number, PID, postal code, licence or brokerage numbers, dates or any other reference number as a price or deposit.
@@ -46,6 +49,8 @@ const cpsSchema = z.object({
       purchase_price: z.number().nullable(),
       deposits: z.array(z.number()),
       completion_date: z.string().nullable(),
+      subject_removal_date: z.string().nullable(),
+      purchaser_company: z.string().nullable(),
     }),
   ),
 });
@@ -62,14 +67,26 @@ type ReadDocumentsResult = {
 
 type PropertyUpdate = { propertyId: string; purchasePrice: number; depositGiven: number };
 
-type CpsUpdates = { updates: PropertyUpdate[]; completionDate: Date | null };
+type CpsUpdates = {
+  updates: PropertyUpdate[];
+  completionDate: Date | null;
+  subjectRemovalDate: Date | null;
+  companyName: string | null;
+};
 
 const DATE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 
-function parseCompletionDate(value: string, address: string): Date {
+// Null when the value is not a real YYYY-MM-DD date.
+function parseDate(value: string): Date | null {
+  if (!DATE_FORMAT.test(value)) return null;
   const date = new Date(value + 'T00:00:00Z');
-  const isValid = DATE_FORMAT.test(value) && !Number.isNaN(date.getTime());
-  if (!isValid || date.toISOString().slice(0, 10) !== value) {
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  return date;
+}
+
+function parseCompletionDate(value: string, address: string): Date {
+  const date = parseDate(value);
+  if (date === null) {
     throw new AppError(
       422,
       'invalid_completion_date',
@@ -119,6 +136,8 @@ function buildUpdates(contracts: CpsContract[], properties: Property[]): CpsUpda
   const updates: PropertyUpdate[] = [];
   const usedNumbers: number[] = [];
   let completionDate: Date | null = null;
+  let subjectRemovalDate: Date | null = null;
+  let companyName: string | null = null;
 
   for (const contract of contracts) {
     const number = contract.property_number;
@@ -175,10 +194,19 @@ function buildUpdates(contracts: CpsContract[], properties: Property[]): CpsUpda
       if (completionDate === null || date < completionDate) completionDate = date;
     }
 
+    // An extra detail: an unreadable date is skipped, it never fails the contract.
+    if (contract.subject_removal_date) {
+      const date = parseDate(contract.subject_removal_date);
+      if (date !== null && (subjectRemovalDate === null || date < subjectRemovalDate)) {
+        subjectRemovalDate = date;
+      }
+    }
+    if (contract.purchaser_company?.trim()) companyName = contract.purchaser_company.trim();
+
     updates.push({ propertyId: property.propertyId, purchasePrice, depositGiven });
   }
 
-  return { updates, completionDate };
+  return { updates, completionDate, subjectRemovalDate, companyName };
 }
 
 export class CpsExtractor implements Extractor<Property[]> {
@@ -223,15 +251,23 @@ export class CpsExtractor implements Extractor<Property[]> {
     const prompt = buildPrompt(properties, read.texts, read.scannedLabels);
     const contracts = await this.readContracts(ai, caseId, prompt, read.merged, read.scannedLabels);
 
-    const { updates, completionDate } = buildUpdates(contracts, properties);
+    const { updates, completionDate, subjectRemovalDate, companyName } = buildUpdates(
+      contracts,
+      properties,
+    );
     for (const update of updates) {
       await this.propertyRepository.update(update.propertyId, {
         purchasePrice: update.purchasePrice,
         depositGiven: update.depositGiven,
       });
     }
-    if (completionDate !== null) {
-      await this.extractRepository.updateCase(caseId, { completionDate });
+    const caseData: CaseUpdateData = {};
+    if (completionDate !== null) caseData.completionDate = completionDate;
+    if (subjectRemovalDate !== null) caseData.subjectRemovalDate = subjectRemovalDate;
+    // A name the broker typed is never replaced.
+    if (companyName !== null && !caseRow.companyName) caseData.companyName = companyName;
+    if (Object.keys(caseData).length > 0) {
+      await this.extractRepository.updateCase(caseId, caseData);
     }
     return this.propertyRepository.listByCase(caseId);
   }

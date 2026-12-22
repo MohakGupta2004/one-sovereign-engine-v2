@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient, Property } from '../../generated/prisma/client';
-import type { UpdatePropertyData } from './extract.schemas';
+import type { Mortgage, UpdatePropertyData } from './extract.schemas';
 
 export const VALUATION_TBC = 'TBC';
 
@@ -9,6 +9,20 @@ export type NewProperty = {
   purchasePrice: Prisma.Decimal | null;
   depositGiven: Prisma.Decimal | null;
   valuation: string;
+  // The rest is left empty unless a document or the broker provides it.
+  asCompletedValue?: Prisma.Decimal | null;
+  asCompletedIncludesGst?: boolean | null;
+  landValue?: Prisma.Decimal | null;
+  monthlyRent?: Prisma.Decimal | null;
+  appraiser?: string | null;
+  tenant?: string | null;
+  description?: string | null;
+  lotSize?: Prisma.Decimal | null;
+  livingSpace?: Prisma.Decimal | null;
+  yearBuilt?: number | null;
+  bedrooms?: number | null;
+  bathrooms?: Prisma.Decimal | null;
+  existingMortgages?: Mortgage[];
 };
 
 // Same as the PATCH body, but valuation is the stored text (never null).
@@ -44,16 +58,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
   }
 
   create(caseId: string, data: NewProperty) {
-    return this.prisma.property.create({
-      data: {
-        caseId,
-        proposedAddress: data.proposedAddress,
-        legalAddress: data.legalAddress,
-        purchasePrice: data.purchasePrice,
-        depositGiven: data.depositGiven,
-        valuation: data.valuation,
-      },
-    });
+    return this.prisma.property.create({ data: { ...data, caseId } });
   }
 
   update(propertyId: string, data: PropertyUpdate) {
@@ -68,14 +73,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
     await this.prisma.$transaction([
       this.prisma.property.deleteMany({ where: { caseId } }),
       this.prisma.property.createMany({
-        data: rows.map((row) => ({
-          caseId,
-          proposedAddress: row.proposedAddress,
-          legalAddress: row.legalAddress,
-          purchasePrice: row.purchasePrice,
-          depositGiven: row.depositGiven,
-          valuation: row.valuation,
-        })),
+        data: rows.map((row) => ({ ...row, caseId })),
       }),
     ]);
     return this.listByCase(caseId);

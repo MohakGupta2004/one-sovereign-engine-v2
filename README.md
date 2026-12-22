@@ -22,6 +22,9 @@ bun run dev                 # http://localhost:3000/api/v1/health
 | `bun run lint`                       | ESLint + Prettier, with fixes |
 | `bun run db:generate` / `db:migrate` | Prisma client / migrations    |
 
+Document uploads need `GCS_BUCKET`, `GCS_ACCESS_KEY_ID` and `GCS_SECRET_ACCESS_KEY` (an HMAC key). Without all three the app
+runs, but uploads answer `503 storage_unavailable`. The bucket needs a CORS rule that lets the frontends `PUT` and `GET`.
+
 ## Layout
 
 ```
@@ -37,6 +40,8 @@ src/
   db/prisma.ts        Prisma client with the pg adapter
   ai/openai-client.ts OpenAI structured-output wrapper (created only when OPENAI_API_KEY is set)
   modules/extract/    example module: repository -> services -> controllers -> routes (+ extractors)
+  modules/documents/  uploads, document requests, the reading pipeline and notifications
+  storage/            Google Cloud Storage for the uploaded files
   generated/          Prisma client output (gitignored)
 ```
 
@@ -67,7 +72,7 @@ Express 5 passes errors from async handlers to the error handler, so you don't n
 An extractor turns uploaded documents into saved rows and plugs into the generic `ExtractController`:
 
 1. Create one class implementing `Extractor<T>` (from `src/modules/extract/extractors/`). Set `fieldName` (used as the URL path and multipart field name) and implement `extract(caseId, docs)`.
-2. Add one line to `extractControllers` in `src/container.ts`: `new ExtractController(new YourExtractor(...))`.
+2. Create it in `src/container.ts` and add `new ExtractController(yourExtractor)` to `extractControllers`.
 
 Its `POST /api/v1/extract/<fieldName>` route is registered automatically.
 

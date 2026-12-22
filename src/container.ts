@@ -11,6 +11,15 @@ import {
   PrismaBorrowerRepository,
 } from './modules/borrower/borrower.repository';
 import { BorrowerService } from './modules/borrower/borrower.service';
+import { DocumentController } from './modules/documents/document.controller';
+import { DocumentService } from './modules/documents/document.service';
+import {
+  type DocumentRepository,
+  PrismaDocumentRepository,
+} from './modules/documents/documents.repository';
+import { NotificationController } from './modules/documents/notification.controller';
+import { NotificationService } from './modules/documents/notification.service';
+import { PipelineService } from './modules/documents/pipeline.service';
 import { ApplicationController } from './modules/extract/application.controller';
 import { ApplicationService } from './modules/extract/application.service';
 import { CaseController } from './modules/extract/case.controller';
@@ -24,9 +33,13 @@ import {
   AnnualIncomeExtractor,
   ApplicationExtractor,
   AppraisalExtractor,
+  BuilderBioExtractor,
+  ConstructionBudgetExtractor,
   CpsExtractor,
   CreditScoreExtractor,
+  MortgageStatementExtractor,
   PnwExtractor,
+  RentScheduleExtractor,
 } from './modules/extract/extractors';
 import { FinancialRecordController } from './modules/extract/financial-record.controller';
 import {
@@ -45,6 +58,7 @@ import { type IntakeRepository, PrismaIntakeRepository } from './modules/intake/
 import { IntakeService } from './modules/intake/intake.service';
 import { SummaryController } from './modules/summary/summary.controller';
 import { SummaryService } from './modules/summary/summary.service';
+import { type DocumentStorage, GcsDocumentStorage } from './storage/document-storage';
 
 // Tests pass in-memory repositories and fake AI clients here instead of the real ones.
 export type Overrides = {
@@ -55,11 +69,13 @@ export type Overrides = {
   auth?: AuthRepository;
   borrower?: BorrowerRepository;
   intake?: IntakeRepository;
+  documents?: DocumentRepository;
+  storage?: DocumentStorage;
 };
 
 // The one place that creates objects. Every class gets what it needs through its constructor.
 // To add a module: create its repository -> services -> controllers here, then mount its routes in app.ts.
-// To add an extractor: create one class implementing Extractor and add one line to extractControllers below.
+// To add an extractor: create one class implementing Extractor and add it to extractControllers below.
 export function createContainer(config: Config, overrides: Overrides = {}) {
   const logger = createLogger(config);
   const prisma = createPrismaClient(config.DATABASE_URL);
@@ -91,12 +107,70 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   let intakeRepository: IntakeRepository = new PrismaIntakeRepository(prisma);
   if (overrides.intake) intakeRepository = overrides.intake;
 
+  let documentRepository: DocumentRepository = new PrismaDocumentRepository(prisma);
+  if (overrides.documents) documentRepository = overrides.documents;
+
+  let storage: DocumentStorage | null = null;
+  if (overrides.storage) {
+    storage = overrides.storage;
+  } else if (config.GCS_BUCKET && config.GCS_ACCESS_KEY_ID && config.GCS_SECRET_ACCESS_KEY) {
+    storage = new GcsDocumentStorage(
+      config.GCS_BUCKET,
+      config.GCS_ACCESS_KEY_ID,
+      config.GCS_SECRET_ACCESS_KEY,
+    );
+  }
+
+  // Shared by the upload routes and the document pipeline.
+  const applicationExtractor = new ApplicationExtractor(ai, extractRepository, logger);
+  const pnwExtractor = new PnwExtractor(ai, extractRepository, financialRecordRepository);
+  const creditScoreExtractor = new CreditScoreExtractor(ai, extractRepository);
+  const annualIncomeExtractor = new AnnualIncomeExtractor(ai, extractRepository);
+  const appraisalExtractor = new AppraisalExtractor(ai, extractRepository, propertyRepository);
+  const cpsExtractor = new CpsExtractor(ai, extractRepository, propertyRepository);
+  const mortgageStatementExtractor = new MortgageStatementExtractor(
+    ai,
+    extractRepository,
+    propertyRepository,
+  );
+  const rentScheduleExtractor = new RentScheduleExtractor(
+    ai,
+    extractRepository,
+    propertyRepository,
+  );
+  const constructionBudgetExtractor = new ConstructionBudgetExtractor(ai, extractRepository);
+  const builderBioExtractor = new BuilderBioExtractor(ai, extractRepository);
+
+  const pipelineExtractors = {
+    application: applicationExtractor,
+    appraisal: appraisalExtractor,
+    creditBureau: creditScoreExtractor,
+    annualIncome: annualIncomeExtractor,
+    netWorth: pnwExtractor,
+    purchaseContract: cpsExtractor,
+    mortgageStatement: mortgageStatementExtractor,
+    rentSchedule: rentScheduleExtractor,
+    constructionBudget: constructionBudgetExtractor,
+    builderBio: builderBioExtractor,
+  };
+  const pipelineService = new PipelineService(
+    documentRepository,
+    storage,
+    pipelineExtractors,
+    logger,
+  );
+  const documentService = new DocumentService(documentRepository, storage, pipelineService, logger);
+  const documentController = new DocumentController(documentService, pipelineService);
+  const notificationController = new NotificationController(
+    new NotificationService(documentRepository),
+  );
+
   const authService = new AuthService(authRepository, config);
   const authController = new AuthController(authService);
   const borrowerController = new BorrowerController(new BorrowerService(borrowerRepository));
   const intakeController = new IntakeController(new IntakeService(intakeRepository));
 
-  const caseService = new CaseService(extractRepository);
+  const caseService = new CaseService(extractRepository, documentService);
   const applicationService = new ApplicationService(extractRepository);
   const financialRecordService = new FinancialRecordService(
     financialRecordRepository,
@@ -117,12 +191,16 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   const summaryController = new SummaryController(summaryService);
 
   const extractControllers = [
-    new ExtractController(new ApplicationExtractor(ai, extractRepository)),
-    new ExtractController(new PnwExtractor(ai, extractRepository, financialRecordRepository)),
-    new ExtractController(new CreditScoreExtractor(ai, extractRepository)),
-    new ExtractController(new AnnualIncomeExtractor(ai, extractRepository)),
-    new ExtractController(new AppraisalExtractor(ai, extractRepository, propertyRepository)),
-    new ExtractController(new CpsExtractor(ai, extractRepository, propertyRepository)),
+    new ExtractController(applicationExtractor),
+    new ExtractController(pnwExtractor),
+    new ExtractController(creditScoreExtractor),
+    new ExtractController(annualIncomeExtractor),
+    new ExtractController(appraisalExtractor),
+    new ExtractController(cpsExtractor),
+    new ExtractController(mortgageStatementExtractor),
+    new ExtractController(rentScheduleExtractor),
+    new ExtractController(constructionBudgetExtractor),
+    new ExtractController(builderBioExtractor),
   ];
 
   return {
@@ -139,6 +217,9 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     financialRecordController,
     propertyController,
     summaryController,
+    documentController,
+    notificationController,
+    pipelineService,
     extractControllers,
   };
 }

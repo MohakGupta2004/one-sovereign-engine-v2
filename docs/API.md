@@ -38,15 +38,16 @@ At the end of this file there is a ready-to-paste **prompt for an AI coding assi
 
 Show `message` to the user. Branch on `code`. Status meanings:
 
-| Status | Meaning                                                                                                                                                                     | UI hint                                             |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| 400    | Bad input (`invalid_body`, `invalid_id`, `no_files`, `unsupported_file`, `unreadable_file`, `upload_error`)                                                                 | Fix the form or the file                            |
-| 404    | Not found (`case_not_found`, `application_not_found`, `financial_record_not_found`, `property_not_found`, `not_found`)                                                      |                                                     |
-| 409    | Wrong order or already done (`applications_exist`, `no_applicants`, `no_properties`, `cps_not_used_for_refinance`, `financial_record_exists`, `applicant_already_combined`) | Tell the user which step to do first                |
-| 413    | Too big (`too_many_pages`, `files_too_large`)                                                                                                                               | Ask for fewer or smaller files                      |
-| 422    | The AI read the files but the result does not make sense (see each upload below)                                                                                            | Ask the user to check the files or fix data by hand |
-| 503    | `ai_unavailable`: AI is not configured on the server                                                                                                                        |                                                     |
-| 500    | `internal_error`: a bug. Show the request id                                                                                                                                |                                                     |
+| Status | Meaning                                                                                                                                                                                             | UI hint                                             |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| 400    | Bad input (`invalid_body`, `invalid_id`, `no_files`, `unsupported_file`, `unreadable_file`, `upload_error`)                                                                                         | Fix the form or the file                            |
+| 404    | Not found (`case_not_found`, `application_not_found`, `financial_record_not_found`, `property_not_found`, `not_found`)                                                                              |                                                     |
+| 409    | Wrong order or already done (`applications_exist`, `no_applicants`, `no_properties`, `cps_not_used_for_refinance`, `financial_record_exists`, `applicant_already_combined`)                         | Tell the user which step to do first                |
+| 413    | Too big (`too_many_pages`, `files_too_large`)                                                                                                                                                       | Ask for fewer or smaller files                      |
+| 422    | The AI read the files but the result does not make sense (see each upload below), or OpenAI would not read them (`ai_request_rejected`, `ai_refused`)                                               | Ask the user to check the files or fix data by hand |
+| 502    | The AI's answer could not be used (`ai_answer_incomplete`, `ai_answer_invalid`)                                                                                                                     | Offer to try again                                  |
+| 503    | A service is not available: `ai_unavailable` (not configured), `ai_key_invalid`, `ai_quota_exceeded`, `ai_busy`, `ai_unreachable`, `ai_model_unavailable`, `storage_unavailable`, `file_not_loaded` | Show the message                                    |
+| 500    | `internal_error`: a bug. Show the request id                                                                                                                                                        |                                                     |
 
 ---
 
@@ -97,7 +98,7 @@ Steps 3-5 need step 2 (else `409 no_applicants`). Step 7 needs step 6 (else `409
 }
 ```
 
-Only `caseName` (string) and `noOfApplicant` (int ≥ 1) are required. Response `201`:
+Only `caseName` (string) and `noOfApplicant` (int ≥ 1) are required. `isConstruction` (boolean, default `false`) is optional. Response `201`:
 
 ```json
 { "caseId": "01a27b44-4965-75f9-80ce-b2f33c15260a" }
@@ -128,7 +129,18 @@ Array of cases.
 
 ### `PATCH /extract/cases/:caseId`
 
-Any of: `caseName`, `noOfApplicant`, `dealType`, `transactionType`, `purchaseType`, `completionDate` (ISO date), `serviceCost` (number ≥ 0), `requestedLoanAmount` (number ≥ 0). Returns the case.
+Any of: `caseName`, `noOfApplicant`, `dealType`, `transactionType`, `purchaseType`, `status`, `isConstruction`, and the fields below. Returns the case. Every field below can be set to `null`, except the two lists.
+
+- Dates (ISO): `completionDate`, `subjectRemovalDate`.
+- Money (number ≥ 0): `serviceCost` (costs to complete servicing), `requestedLoanAmount`, `equityInPlace`, `assignmentFee`, `constructionCost`.
+- Percent (`0 < x ≤ 100`, 2 decimals, `65` = 65%): `targetLtv`, `landLtv`, `costLtv`.
+- Text: `mortgageType`, `purpose`, `useOfFunds`, `exitStrategy`, `companyName`, `constructionTimeline`.
+- Lists, replaced whole: `constructionBudget` `[{ item, cost }]`, `builderProjects` `[{ completed, type, address, value }]` (each value can be `null`).
+
+Money comes back as strings; numbers inside the lists stay numbers.
+
+`transactionType` + `isConstruction` give the **template**: `PURCHASE`, `REFINANCE`, `CONSTRUCTION` (construction purchase) or `CONSTRUCTION_REFINANCE`.
+
 Set `purchaseType` **before** uploading applications: it decides whether the AI reads assignor/assignee roles.
 
 ### `GET /extract/cases/:caseId/ai-cost`
@@ -137,7 +149,7 @@ Set `purchaseType` **before** uploading applications: it decides whether the AI 
 
 ### `DELETE /extract/cases/:caseId`
 
-`204`. Deletes the case and everything under it.
+`204`. Deletes the case and everything under it, including its stored documents. `409 pipeline_running` while the documents are being read.
 
 ---
 
@@ -208,7 +220,9 @@ Common errors for every upload: `404 case_not_found`, `400 no_files`, `400 unsup
 
 ### 5. `POST /extract/appraisal`: appraisal reports → properties
 
-- **Replaces** the case's properties (address, legal description + PID, `valuation`, `"TBC"` when the report has none). Purchase price and deposit of a property with the same address are kept.
+- **Replaces** the case's properties (address, legal description + PID, `valuation` = as-is value, `"TBC"` when the report has none).
+- Also reads `asCompletedValue`, `asCompletedIncludesGst`, `landValue`, `appraiser`, `description`, `lotSize`, `livingSpace` (sq.ft), `yearBuilt`, `bedrooms`, `bathrooms`.
+- A property with the same address keeps its price, deposit, rent, tenant, mortgages, and every detail the new report does not print (typed ones too).
 - `201` → array of properties.
 - Errors: `422 no_address_found`.
 
@@ -217,7 +231,21 @@ Common errors for every upload: `404 case_not_found`, `400 no_files`, `400 unsup
 - Needs properties (`409 no_properties`). Not allowed on `transactionType: REFINANCE` (`409 cps_not_used_for_refinance`).
 - Sets each property's `purchasePrice` and `depositGiven` (sum of deposits), and the case's `completionDate` (earliest).
 - `201` → array of properties.
+- Also sets the case's `subjectRemovalDate`, and `companyName` when a company buys and the field is empty.
 - Errors: `422 no_purchase_price_found`, `422 unknown_property`, `422 duplicate_property`, `422 invalid_deposit`, `422 invalid_completion_date`.
+
+### 7. Documents that depend on the template
+
+Same upload rules; the multipart field has the endpoint's name.
+
+| Endpoint                            | Templates                         | Writes                                                                                     | Errors                                                               | Returns    |
+| ----------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ---------- |
+| `POST /extract/mortgage-statements` | REFINANCE, CONSTRUCTION_REFINANCE | each property's `existingMortgages` (`staysInPlace` kept for the same lender and position) | `409 no_properties`, `422 no_mortgage_found`, `422 unknown_property` | properties |
+| `POST /extract/rent-schedule`       | PURCHASE, REFINANCE               | `monthlyRent` (total per property) and `tenant`                                            | `409 no_properties`, `422 no_rent_found`, `422 unknown_property`     | properties |
+| `POST /extract/construction-budget` | both construction                 | `constructionBudget`, `constructionCost` (stated total, else `null`)                       | `422 no_construction_costs_found`                                    | case       |
+| `POST /extract/builder-bio`         | both construction                 | `builderProjects`                                                                          | `422 no_projects_found`                                              | case       |
+
+`POST /extract/applications` also reads `totalAssets` and `totalLiabilities` from pages with a text layer. It never fails because of them.
 
 ---
 
@@ -227,12 +255,12 @@ All edits are plain JSON. Use them when the AI got something wrong.
 
 ### Applications
 
-| Method | Path                                   | Body / notes                                                                                                                      |
-| ------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/extract/applications?case_id=…`      | list                                                                                                                              |
-| GET    | `/extract/applications/:applicationId` | one                                                                                                                               |
-| PATCH  | `/extract/applications/:applicationId` | any of `name`, `annualIncome` (number), `taxYear` (int), `creditScore` (300-900), `assignmentRole` (`ASSIGNOR`/`ASSIGNEE`/`null`) |
-| DELETE | `/extract/applications/:applicationId` | `204`                                                                                                                             |
+| Method | Path                                   | Body / notes                                                                                                                                                                              |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/extract/applications?case_id=…`      | list                                                                                                                                                                                      |
+| GET    | `/extract/applications/:applicationId` | one                                                                                                                                                                                       |
+| PATCH  | `/extract/applications/:applicationId` | any of `name`, `annualIncome` (number), `taxYear` (int), `creditScore` (300-900), `assignmentRole` (`ASSIGNOR`/`ASSIGNEE`/`null`), `totalAssets`, `totalLiabilities` (number ≥ 0 or null) |
+| DELETE | `/extract/applications/:applicationId` | `204`                                                                                                                                                                                     |
 
 ### Financial records
 
@@ -273,13 +301,17 @@ Shape:
 }
 ```
 
-| Method | Path                              | Body / notes                                                                                                                                                                                            |
-| ------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/extract/properties?case_id=…`   | list                                                                                                                                                                                                    |
-| GET    | `/extract/properties/:propertyId` | one                                                                                                                                                                                                     |
-| POST   | `/extract/properties`             | `{ caseId, proposedAddress, legalAddress?: string/null }`                                                                                                                                               |
-| PATCH  | `/extract/properties/:propertyId` | any of `proposedAddress`, `legalAddress`, `purchasePrice`, `depositGiven` (numbers ≥ 0 or null), `valuation` (dollar amount as a number > 0, e.g. `900000`; stored as `"900000"`; null becomes `"TBC"`) |
-| DELETE | `/extract/properties/:propertyId` | `204`                                                                                                                                                                                                   |
+| Method | Path                              | Body / notes                                                                                                                                                                                                                                   |
+| ------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/extract/properties?case_id=…`   | list                                                                                                                                                                                                                                           |
+| GET    | `/extract/properties/:propertyId` | one                                                                                                                                                                                                                                            |
+| POST   | `/extract/properties`             | `{ caseId, proposedAddress, legalAddress?: string/null }`                                                                                                                                                                                      |
+| PATCH  | `/extract/properties/:propertyId` | any of `proposedAddress`, `legalAddress`, `purchasePrice`, `depositGiven` (numbers ≥ 0 or null), `valuation` (dollar amount as a number > 0, e.g. `900000`; stored as `"900000"`; null becomes `"TBC"`), and the fields listed under the table |
+| DELETE | `/extract/properties/:propertyId` | `204`                                                                                                                                                                                                                                          |
+
+PATCH also takes, each nullable: `asCompletedValue`, `landValue`, `monthlyRent` (money), `asCompletedIncludesGst` (boolean), `appraiser`, `tenant`, `description` (text), `lotSize`, `livingSpace` (sq.ft), `yearBuilt`, `bedrooms` (whole numbers), `bathrooms`.
+`existingMortgages` is replaced whole: `[{ position: "FIRST"/"SECOND"/"OTHER", lender: string/null, balance: number/null, staysInPlace: boolean/null }]`.
+`valuation` is always the as-is value; put an as-completed value in `asCompletedValue`.
 
 ---
 
@@ -302,12 +334,28 @@ Shape:
       "combinedAnnualIncome": "171000.00"
     }
   ],
-  "properties": [ { "...property fields..." } ]
+  "properties": [ { "...property fields...": "", "loanAmount": null, "age": 26, "yearlyRent": "36000", "asCompletedExGst": null } ],
+  "template": "PURCHASE",
+  "figures": {
+    "loanAmount": "747500", "loanSource": "TARGET_LTV",
+    "ltvOfPurchase": "0.65", "ltvOfValue": "0.6229", "valueBasis": "APPRAISED",
+    "combinedPurchasePrice": "1150000", "combinedAppraised": "1200000",
+    "combinedAsCompleted": null, "combinedLandValue": null,
+    "totalConstructionCosts": null, "stayingMortgages": "0",
+    "combinedAnnualIncome": "171000", "combinedMonthlyRent": null, "combinedYearlyRent": null,
+    "missing": []
+  }
 }
 ```
 
 - `role`: `PRIMARY` (has secondaries on a COMBINED record), `SECONDARY` (included in someone else's record), or `INDIVIDUAL`.
 - `combinedAnnualIncome`: PRIMARY = own income + secondaries' incomes, INDIVIDUAL = own income, SECONDARY = `null` (counted in the primary's figure). Show combined figures only for PRIMARY/INDIVIDUAL rows.
+- Each applicant also has `netWorth` and `netWorthSource` (`PNW`, `APPLICATION` or `null`). Without a PNW record it is `totalAssets − totalLiabilities`; secondaries on a combined PNW get `null`.
+- `figures`: money and ratios are strings or `null`; `0.6694` = 66.94%. `loanSource` is `TARGET_LTV`, `LAND_AND_COST`, `ENTERED` (the stored `requestedLoanAmount`) or `null`. `missing` lists what would complete the loan and LTV, in plain words.
+- Loan: PURCHASE = purchase price × target LTV. REFINANCE = per property (appraised × target LTV − staying mortgages, at least 0), added up. Construction = land value × land LTV + construction costs × cost LTV when both are set, else as-completed value × target LTV.
+- LTV = (loan + staying mortgages) / value. Construction templates use the as-completed value, without GST when the value includes it.
+- A combined value is `null` when any property lacks it. Rent and income add up what is known, each applicant once (assignors included).
+- `properties[].age` is 0 on construction templates; `loanAmount` is filled for REFINANCE with a target LTV.
 - `assignmentRole`: show as a badge (Assignor / Assignee) on assignment cases. It does **not** change the combined math.
 
 ---
@@ -324,7 +372,8 @@ exactly; do not invent endpoints or fields.
 Key facts:
 - Base URL from an env var (e.g. VITE_API_URL), default http://localhost:3000/api/v1.
 - JSON everywhere except uploads, which are multipart/form-data with the files under a field named
-  after the endpoint: applications, credit-scores, annual-incomes, pnw, appraisal, cps.
+  after the endpoint: applications, credit-scores, annual-incomes, pnw, appraisal, cps,
+  mortgage-statements, rent-schedule, construction-budget, builder-bio.
   Upload URL: POST /extract/<field>?case_id=<caseId>. Max 20 files, 20 MB each, PDF/PNG/JPEG only.
 - Every error is { error: { code, message } }. Show `message`; branch on `code`; log the
   X-Request-Id response header with errors.
@@ -334,11 +383,14 @@ Key facts:
 Build:
 1. Case list + "New case" form: caseName, noOfApplicant (real applicants only, not spouses),
    dealType (LAND/HOUSE, required in the UI), transactionType (PURCHASE/REFINANCE),
-   purchaseType (INDIVIDUAL/ASSIGNMENT). POST /extract/cases.
+   purchaseType (INDIVIDUAL/ASSIGNMENT), isConstruction. POST /extract/cases.
+   transactionType + isConstruction give the template, which decides the documents and the summary.
 2. Case page with a step-by-step upload checklist in this order: Applications → Credit bureau →
    T1/NOA → PNW → Appraisal → CPS. Disable steps whose prerequisites are missing
    (3-5 need applicants; CPS needs properties; hide CPS when transactionType is REFINANCE).
    Map 409/422 codes to friendly hints (see the error tables in the docs).
+   Show mortgage statements, rent schedule, construction budget and builder bio only for the
+   templates listed in the docs.
 3. Review tabs with editable tables: Applicants (name, credit score, income, tax year,
    assignment role when purchaseType is ASSIGNMENT), Net worth (financial records with
    INDIVIDUAL/COMBINED and secondary applicants), Properties (address, legal, valuation,
@@ -408,3 +460,49 @@ Only empty values are filled; null intake values are skipped.
 - An application named after `fullName` (or the borrower's name) when the case has none.
 - A property from city + province when the case has none: purchase fills `purchasePrice` and `depositGiven`,
   refinance fills `valuation`. An existing property only gets its empty `purchasePrice`, `depositGiven`, or `valuation` (when `TBC`).
+
+---
+
+## Documents, consent, pipeline and notifications
+
+`DocumentType`: `APPLICATION | CREDIT_BUREAU | ANNUAL_INCOME | NET_WORTH | APPRAISAL | PURCHASE_CONTRACT | MORTGAGE_STATEMENT | RENT_SCHEDULE | CONSTRUCTION_BUDGET | BUILDER_BIO | CONSENT | OTHER`.
+Offered per template: `PURCHASE_CONTRACT` only on a purchase; `MORTGAGE_STATEMENT` on refinances; `RENT_SCHEDULE` on PURCHASE and REFINANCE; `CONSTRUCTION_BUDGET` and `BUILDER_BIO` on construction. The new types are optional in the default request list.
+`CaseDocument`: `{ documentId, caseId, type, filename, mimeType, sizeBytes, uploadedBy: 'BORROWER' | 'BROKER', uploadedAt }`.
+
+### Upload (both roles)
+
+1. `POST .../documents` `{ type, filename, mimeType, sizeBytes }` → `201 { documentId, uploadUrl }`
+2. `PUT uploadUrl` with the raw file and `Content-Type: <mimeType>` (goes straight to storage, no auth header). The URL lives 10 minutes.
+3. `POST .../documents/:documentId/complete` → `200 CaseDocument` (safe to repeat)
+
+PDF, PNG or JPEG, at most 20 MB and 20 per type. Errors: `404 document_not_found`, `400 unsupported_file`, `413 file_too_large`, `409 too_many_documents`, `409 upload_missing`, `503 storage_unavailable`.
+
+### Borrower token, under `/borrower/cases/:caseId`
+
+- `GET /documents` → `{ caseId, caseName, consentUploaded, consent, requests: [{ type, required }], documents }`. Without consent, `requests` and `documents` are empty.
+- `POST /documents`, `POST /documents/:documentId/complete`
+
+Errors in this order: `404 case_not_found`, `403 not_approved`, then for anything but the consent form `403 consent_required`, `403 type_not_requested`.
+
+### Broker token, under `/cases/:caseId`
+
+- `GET /documents` → `{ caseId, borrower, decision, consent, requests, requestsSaved, documents, steps, running }`.
+  `steps`: `[{ type, status: 'RUNNING' | 'DONE' | 'FAILED' | null, error, errorCode, finishedAt, needsRun }]`.
+  `error` and `errorCode` are null unless `status` is `FAILED` (`errorCode` is also null on failures saved before it existed). `error` is one sentence saying what happened; choose any fix advice by `errorCode`:
+  - AI service: `ai_key_invalid`, `ai_quota_exceeded`, `ai_busy`, `ai_unreachable`, `ai_model_unavailable`
+  - AI reading the document: `ai_request_rejected`, `ai_refused`, `ai_answer_incomplete`, `ai_answer_invalid`
+  - Server: `file_not_loaded`, `server_restarted`, `unexpected_error`
+  - Anything else is the code of the same error on the `/extract` routes (`applicant_count_mismatch`, `no_income_found`, `applicant_not_found`, ...).
+- `PUT /document-requests` `{ requests: [{ type, required }] }` → the saved list (no `CONSENT`, no duplicates).
+- `POST /documents`, `POST /documents/:documentId/complete`
+- `PATCH /documents/:documentId` `{ type }` → moves it. `DELETE /documents/:documentId` → `204`.
+  `400 consent_locked` when the consent category is involved (deleting a consent is allowed), `409 pipeline_running` while reading.
+- `GET /documents/:documentId/preview` → `{ url, mimeType, filename }`, valid 10 minutes.
+- `POST /pipeline` `{ mode: 'pending' | 'all' | 'one', type? }` → `202 { running: true }`. Poll `GET /documents` until `running` is false.
+  Errors: `409 pipeline_running`, `409 nothing_to_run`, `400 type_not_extractable`.
+
+### Notifications (broker token)
+
+- `GET /notifications` → `{ unread, items: [{ notificationId, caseId, caseName, kind, message, readAt, createdAt }] }` (newest 30).
+  `kind`: `CONSENT_UPLOADED | DOCUMENT_UPLOADED | REQUIRED_DOCUMENTS_READY | PIPELINE_FINISHED`.
+- `POST /notifications/read` → `204` (marks all read).

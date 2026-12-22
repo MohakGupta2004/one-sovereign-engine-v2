@@ -243,4 +243,102 @@ describe('executive summary', () => {
     expect(response.body.properties[0].purchasePrice).toBe('800000');
     expect(response.body.properties[0].caseId).toBe(firstCase.caseId);
   });
+
+  const templates = [
+    { transactionType: 'PURCHASE', isConstruction: false, template: 'PURCHASE', loan: '650000' },
+    { transactionType: 'REFINANCE', isConstruction: false, template: 'REFINANCE', loan: '525000' },
+    { transactionType: 'PURCHASE', isConstruction: true, template: 'CONSTRUCTION', loan: '975000' },
+    {
+      transactionType: 'REFINANCE',
+      isConstruction: true,
+      template: 'CONSTRUCTION_REFINANCE',
+      loan: '975000',
+    },
+  ] as const;
+
+  for (const expected of templates) {
+    it(`calculates the ${expected.template} summary`, async () => {
+      const extract = new InMemoryExtractRepository();
+      const property = new InMemoryPropertyRepository();
+      const app = createTestApp({ extract, property });
+      const caseRow = await extract.createCase({
+        caseName: 'Smith',
+        noOfApplicant: 1,
+        transactionType: expected.transactionType,
+        isConstruction: expected.isConstruction,
+      });
+      await extract.updateCase(caseRow.caseId, { targetLtv: 65 });
+      await property.create(caseRow.caseId, {
+        proposedAddress: '123 Main Street',
+        legalAddress: null,
+        purchasePrice: new Prisma.Decimal(1_000_000),
+        depositGiven: null,
+        valuation: '1000000',
+        asCompletedValue: new Prisma.Decimal(1_500_000),
+        monthlyRent: new Prisma.Decimal(3000),
+        yearBuilt: 2000,
+        existingMortgages: [
+          { position: 'FIRST', lender: 'RBC', balance: 125_000, staysInPlace: true },
+        ],
+      });
+      const [application] = await extract.createApplications(
+        caseRow.caseId,
+        buildApplications(['John Smith']),
+      );
+      await extract.updateApplication(application.applicationId, {
+        totalAssets: 500_000,
+        totalLiabilities: 100_000,
+      });
+
+      const response = await request(app)
+        .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+        .set('Authorization', brokerAuth());
+
+      expect(response.status).toBe(200);
+      expect(response.body.template).toBe(expected.template);
+      expect(response.body.figures.loanAmount).toBe(expected.loan);
+      expect(response.body.figures.loanSource).toBe('TARGET_LTV');
+      expect(response.body.figures.stayingMortgages).toBe('125000');
+      expect(response.body.figures.combinedYearlyRent).toBe('36000');
+      expect(response.body.applicants[0].netWorth).toBe('400000');
+      expect(response.body.applicants[0].netWorthSource).toBe('APPLICATION');
+
+      const summary = response.body.properties[0];
+      expect(summary.yearlyRent).toBe('36000');
+      expect(summary.asCompletedExGst).toBe('1500000');
+      expect(summary.loanAmount).toBe(expected.template === 'REFINANCE' ? '525000' : null);
+      if (expected.isConstruction) expect(summary.age).toBe(0);
+      else expect(summary.age).toBe(new Date().getFullYear() - 2000);
+    });
+  }
+
+  it('gives net worth from the PNW record and none to its secondary', async () => {
+    const extract = new InMemoryExtractRepository();
+    const financialRecord = new InMemoryFinancialRecordRepository();
+    const app = createTestApp({ extract, financialRecord });
+    const caseRow = await extract.createCase({ caseName: 'Smith', noOfApplicant: 2 });
+    const [primary, secondary] = await extract.createApplications(
+      caseRow.caseId,
+      buildApplications(['John Smith', 'Jane Smith']),
+    );
+    await extract.updateApplication(secondary.applicationId, {
+      totalAssets: 10,
+      totalLiabilities: 5,
+    });
+    financialRecord.add(
+      caseRow.caseId,
+      buildRecord(primary.applicationId, primary.name, [
+        { applicationId: secondary.applicationId, name: secondary.name },
+      ]),
+    );
+
+    const response = await request(app)
+      .get(`/api/v1/executive-summary/${caseRow.caseId}`)
+      .set('Authorization', brokerAuth());
+
+    expect(response.body.applicants[0].netWorth).toBe('450000');
+    expect(response.body.applicants[0].netWorthSource).toBe('PNW');
+    expect(response.body.applicants[1].netWorth).toBeNull();
+    expect(response.body.applicants[1].netWorthSource).toBeNull();
+  });
 });

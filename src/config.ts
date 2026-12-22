@@ -15,6 +15,10 @@ const ConfigSchema = z.object({
   BROKER_DEFAULT_PASSWORD: z.string().min(8).default('ChangeMe123!'),
   // Optional so the app starts without it; the AI client is then not created.
   OPENAI_API_KEY: z.string().min(1).optional(),
+  // Document storage. Uploads answer 503 until all three are set; empty counts as unset.
+  GCS_BUCKET: z.string().optional(),
+  GCS_ACCESS_KEY_ID: z.string().optional(),
+  GCS_SECRET_ACCESS_KEY: z.string().optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
