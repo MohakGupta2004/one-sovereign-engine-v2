@@ -1,7 +1,12 @@
 import OpenAI from 'openai';
 import { zodTextFormat } from 'openai/helpers/zod';
-import type { ResponseInputContent } from 'openai/resources/responses/responses';
-import type { z } from 'zod';
+import type {
+  ResponseInputContent,
+  ResponseOutputItem,
+} from 'openai/resources/responses/responses';
+import { z } from 'zod';
+
+import { aiAnswerIncomplete, aiAnswerInvalid, aiRefused, fromOpenAiError } from './ai.errors';
 
 export type Usage = { input_tokens: number; output_tokens: number; cached_input_tokens?: number };
 
@@ -38,8 +43,9 @@ export type AiClient = {
 export class OpenAiClient implements AiClient {
   private openai: OpenAI;
 
-  constructor(apiKey: string) {
-    this.openai = new OpenAI({ apiKey });
+  // Tests pass a fake `fetch`, so no real call is made.
+  constructor(apiKey: string, fetch?: (url: string | URL | Request) => Promise<Response>) {
+    this.openai = new OpenAI({ apiKey, fetch });
   }
 
   async parseText<S extends z.ZodObject>(model: string, system: string, text: string, schema: S) {
@@ -89,16 +95,22 @@ export class OpenAiClient implements AiClient {
     content: ResponseInputContent[],
     schema: S,
   ): Promise<AiResult<z.infer<S>>> {
-    const response = await this.openai.responses.parse({
-      model,
-      input: [
-        { role: 'system', content: system },
-        { role: 'user', content },
-      ],
-      text: { format: zodTextFormat(schema, 'result') },
-    });
+    const response = await this.request(model, system, content, schema);
 
-    if (!response.output_parsed) throw new Error('model returned no parsed output');
+    const refusal = findRefusal(response.output);
+    if (refusal !== null) throw aiRefused(refusal);
+    // The SDK does not parse a cut-off answer, so this is checked before the parsed output.
+    // The causes are only for the log. The answer itself is left out: it has applicants' data.
+    if (response.status === 'incomplete') {
+      const reason = response.incomplete_details?.reason;
+      throw aiAnswerIncomplete(new Error(`OpenAI response incomplete: ${reason}`));
+    }
+    if (!response.output_parsed) {
+      const { status, error } = response;
+      const details = `${status}: ${error?.code} ${error?.message}`;
+      throw aiAnswerInvalid(new Error(`OpenAI response ${details}`));
+    }
+
     const usage = {
       input_tokens: response.usage?.input_tokens || 0,
       output_tokens: response.usage?.output_tokens || 0,
@@ -106,4 +118,37 @@ export class OpenAiClient implements AiClient {
     };
     return { data: response.output_parsed as z.infer<S>, usage };
   }
+
+  private async request(
+    model: string,
+    system: string,
+    content: ResponseInputContent[],
+    schema: z.ZodObject,
+  ) {
+    try {
+      return await this.openai.responses.parse({
+        model,
+        input: [
+          { role: 'system', content: system },
+          { role: 'user', content },
+        ],
+        text: { format: zodTextFormat(schema, 'result') },
+      });
+    } catch (error) {
+      // The SDK throws these when the answer is not JSON or does not match the schema.
+      if (error instanceof SyntaxError || error instanceof z.ZodError) throw aiAnswerInvalid(error);
+      throw fromOpenAiError(error, model);
+    }
+  }
+}
+
+// The text of the model's refusal, or null when it did not refuse.
+function findRefusal(output: ResponseOutputItem[]) {
+  for (const item of output) {
+    if (item.type !== 'message') continue;
+    for (const part of item.content) {
+      if (part.type === 'refusal') return part.refusal;
+    }
+  }
+  return null;
 }

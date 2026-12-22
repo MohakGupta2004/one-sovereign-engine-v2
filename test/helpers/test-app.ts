@@ -5,10 +5,14 @@ import { createContainer } from '../../src/container';
 import type { AuthRepository } from '../../src/modules/auth/auth.repository';
 import { signToken } from '../../src/modules/auth/token';
 import type { BorrowerRepository } from '../../src/modules/borrower/borrower.repository';
+import type { DocumentRepository } from '../../src/modules/documents/documents.repository';
 import type { ExtractRepository } from '../../src/modules/extract/extract.repository';
 import type { FinancialRecordRepository } from '../../src/modules/extract/financial-record.repository';
 import type { PropertyRepository } from '../../src/modules/extract/property.repository';
 import type { IntakeRepository } from '../../src/modules/intake/intake.repository';
+import type { DocumentStorage } from '../../src/storage/document-storage';
+import { InMemoryDocumentRepository } from './in-memory-document-repository';
+import { InMemoryDocumentStorage } from './in-memory-document-storage';
 import { InMemoryExtractRepository } from './in-memory-extract-repository';
 import { InMemoryFinancialRecordRepository } from './in-memory-financial-record-repository';
 import { InMemoryPropertyRepository } from './in-memory-property-repository';
@@ -25,8 +29,8 @@ export function brokerAuth() {
   return 'Bearer ' + signToken(testConfig.JWT_SECRET, { sub: 'test-broker', role: 'broker' });
 }
 
-export function borrowerAuth() {
-  return 'Bearer ' + signToken(testConfig.JWT_SECRET, { sub: 'test-borrower', role: 'borrower' });
+export function borrowerAuth(borrowerId = 'test-borrower') {
+  return 'Bearer ' + signToken(testConfig.JWT_SECRET, { sub: borrowerId, role: 'borrower' });
 }
 
 // The real wiring, with in-memory repositories.
@@ -39,11 +43,16 @@ export function createTestApp(
     auth?: AuthRepository;
     borrower?: BorrowerRepository;
     intake?: IntakeRepository;
+    documents?: DocumentRepository;
+    storage?: DocumentStorage;
   } = {},
 ) {
   const extract = options.extract ?? new InMemoryExtractRepository();
   const financialRecord = options.financialRecord ?? new InMemoryFinancialRecordRepository();
   const property = options.property ?? new InMemoryPropertyRepository();
+  const documents =
+    options.documents ?? new InMemoryDocumentRepository(extract as InMemoryExtractRepository);
+  const storage = options.storage ?? new InMemoryDocumentStorage();
   const container = createContainer(testConfig, {
     extract,
     financialRecord,
@@ -52,8 +61,16 @@ export function createTestApp(
     auth: options.auth,
     borrower: options.borrower,
     intake: options.intake,
+    documents,
+    storage,
   });
   return createApp(container);
 }
 
-export { InMemoryExtractRepository, InMemoryFinancialRecordRepository, InMemoryPropertyRepository };
+export {
+  InMemoryDocumentRepository,
+  InMemoryDocumentStorage,
+  InMemoryExtractRepository,
+  InMemoryFinancialRecordRepository,
+  InMemoryPropertyRepository,
+};

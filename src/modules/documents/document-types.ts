@@ -1,0 +1,99 @@
+import type { DocumentType } from '../../generated/prisma/client';
+import { type Template, isConstructionTemplate, isRefinanceTemplate } from '../summary/template';
+
+export type ExtractableType = Exclude<DocumentType, 'CONSENT' | 'OTHER'>;
+export type RequestableType = Exclude<DocumentType, 'CONSENT'>;
+
+export type RequestItem = { type: DocumentType; required: boolean };
+
+export const DOCUMENT_TYPES = [
+  'APPLICATION',
+  'CREDIT_BUREAU',
+  'ANNUAL_INCOME',
+  'NET_WORTH',
+  'APPRAISAL',
+  'PURCHASE_CONTRACT',
+  'MORTGAGE_STATEMENT',
+  'RENT_SCHEDULE',
+  'CONSTRUCTION_BUDGET',
+  'BUILDER_BIO',
+  'CONSENT',
+  'OTHER',
+] as const;
+
+export const REQUESTABLE_TYPES: RequestableType[] = [
+  'APPLICATION',
+  'CREDIT_BUREAU',
+  'ANNUAL_INCOME',
+  'NET_WORTH',
+  'APPRAISAL',
+  'PURCHASE_CONTRACT',
+  'MORTGAGE_STATEMENT',
+  'RENT_SCHEDULE',
+  'CONSTRUCTION_BUDGET',
+  'BUILDER_BIO',
+  'OTHER',
+];
+
+// Stages run one after another; the types inside a stage run together.
+// Applicants must exist before their documents are read, and properties before the contract,
+// mortgage statements and rent schedule.
+export const PIPELINE_STAGES: ExtractableType[][] = [
+  ['APPLICATION'],
+  [
+    'CREDIT_BUREAU',
+    'ANNUAL_INCOME',
+    'NET_WORTH',
+    'APPRAISAL',
+    'CONSTRUCTION_BUDGET',
+    'BUILDER_BIO',
+  ],
+  ['PURCHASE_CONTRACT', 'MORTGAGE_STATEMENT', 'RENT_SCHEDULE'],
+];
+
+export const DOCUMENT_LABELS: Record<DocumentType, string> = {
+  APPLICATION: 'Application',
+  CREDIT_BUREAU: 'Credit bureau',
+  ANNUAL_INCOME: 'Annual income',
+  NET_WORTH: 'Net worth',
+  APPRAISAL: 'Appraisal',
+  PURCHASE_CONTRACT: 'Purchase contract',
+  MORTGAGE_STATEMENT: 'Mortgage statement',
+  RENT_SCHEDULE: 'Rent schedule',
+  CONSTRUCTION_BUDGET: 'Construction budget',
+  BUILDER_BIO: 'Builder bio',
+  CONSENT: 'Consent',
+  OTHER: 'Other',
+};
+
+// Some documents only belong to some loan types.
+function isOffered(type: DocumentType, template: Template): boolean {
+  if (type === 'PURCHASE_CONTRACT') return !isRefinanceTemplate(template);
+  if (type === 'MORTGAGE_STATEMENT') return isRefinanceTemplate(template);
+  if (type === 'RENT_SCHEDULE') return !isConstructionTemplate(template);
+  if (type === 'CONSTRUCTION_BUDGET' || type === 'BUILDER_BIO') {
+    return isConstructionTemplate(template);
+  }
+  return true;
+}
+
+// In pipeline order.
+export function extractableTypes(template: Template): ExtractableType[] {
+  const types: ExtractableType[] = [];
+  for (const stage of PIPELINE_STAGES) {
+    for (const type of stage) {
+      if (isOffered(type, template)) types.push(type);
+    }
+  }
+  return types;
+}
+
+// Used until the broker saves their own list.
+export function defaultRequests(template: Template): RequestItem[] {
+  const requests: RequestItem[] = [];
+  for (const type of REQUESTABLE_TYPES) {
+    if (!isOffered(type, template)) continue;
+    requests.push({ type, required: type === 'APPLICATION' });
+  }
+  return requests;
+}

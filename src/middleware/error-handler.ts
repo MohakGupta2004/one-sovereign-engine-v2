@@ -13,6 +13,8 @@ export function notFound(req: Request, res: Response) {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(error: unknown, req: Request, res: Response, next: NextFunction) {
   if (error instanceof AppError) {
+    // An error that wraps another one, such as a failed AI call, is logged with the original.
+    if (error.cause) req.log.error({ err: error }, 'request failed');
     res.status(error.status).json({ error: { code: error.code, message: error.message } });
     return;
   }

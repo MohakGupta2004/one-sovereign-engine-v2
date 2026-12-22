@@ -10,6 +10,7 @@ import { errorHandler, notFound } from './middleware/error-handler';
 import { authRoutes } from './modules/auth/auth.routes';
 import { requireRole } from './modules/auth/require-auth';
 import { borrowerRoutes } from './modules/borrower/borrower.routes';
+import { documentRoutes, notificationRoutes } from './modules/documents/documents.routes';
 import { extractRoutes } from './modules/extract/extract.routes';
 import { intakeRoutes } from './modules/intake/intake.routes';
 import { summaryRoutes } from './modules/summary/summary.routes';
@@ -44,7 +45,16 @@ export function createApp(container: Container) {
   const brokerOnly = requireRole(secret, 'broker');
 
   app.use('/api/v1/auth', authRoutes(container.authController, secret));
-  app.use('/api/v1/borrower', borrowerRoutes(container.borrowerController, secret));
+  app.use(
+    '/api/v1/borrower',
+    borrowerRoutes(container.borrowerController, container.documentController, secret),
+  );
+  app.use('/api/v1/cases', brokerOnly, documentRoutes(container.documentController));
+  app.use(
+    '/api/v1/notifications',
+    brokerOnly,
+    notificationRoutes(container.notificationController),
+  );
   app.use('/api/v1/intakes', brokerOnly, intakeRoutes(container.intakeController));
   app.use(
     '/api/v1/extract',

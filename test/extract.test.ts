@@ -71,6 +71,8 @@ async function createCase(
 }
 
 type CpsContract = {
+  subject_removal_date?: string;
+  purchaser_company?: string;
   property_number: number;
   purchase_price: number | null;
   deposits: number[];
@@ -80,8 +82,9 @@ type CpsContract = {
 // Records which AI method was called, so tests can check the text or vision path.
 function fakeCpsAi(contracts: CpsContract[]) {
   const calls: string[] = [];
+  const noDetails = { subject_removal_date: null, purchaser_company: null };
   const result = {
-    data: { contracts },
+    data: { contracts: contracts.map((contract) => ({ ...noDetails, ...contract })) },
     usage: { input_tokens: 1000, output_tokens: 100 },
   };
   const methods = {
@@ -101,6 +104,21 @@ function fakeCpsAi(contracts: CpsContract[]) {
   return { ai: methods as unknown as AiClient, calls };
 }
 
+const NO_DETAILS = {
+  as_completed_value: null,
+  as_completed_includes_gst: null,
+  land_value: null,
+  appraiser: null,
+  description: null,
+  lot_size: null,
+  lot_size_unit: null,
+  living_space: null,
+  living_space_unit: null,
+  year_built: null,
+  bedrooms: null,
+  bathrooms: null,
+};
+
 function fakeAppraisalAi(
   properties: {
     proposed_address: string | null;
@@ -110,7 +128,7 @@ function fakeAppraisalAi(
   }[],
 ): AiClient {
   const result = {
-    data: { properties },
+    data: { properties: properties.map((property) => ({ ...NO_DETAILS, ...property })) },
     usage: { input_tokens: 1000, output_tokens: 100 },
   };
   const methods = {
@@ -569,6 +587,70 @@ describe('extract cps', () => {
       .get(`/api/v1/extract/cases/${caseId}`)
       .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate.startsWith('2027-03-15')).toBe(true);
+  });
+
+  it('saves the subject removal date and a company buyer', async () => {
+    const { ai } = fakeCpsAi([
+      {
+        property_number: 1,
+        purchase_price: 800000,
+        deposits: [],
+        completion_date: null,
+        subject_removal_date: '2027-02-01',
+        purchaser_company: 'Smith Holdings Ltd.',
+      },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
+    expect(caseResponse.body.subjectRemovalDate.startsWith('2027-02-01')).toBe(true);
+    expect(caseResponse.body.companyName).toBe('Smith Holdings Ltd.');
+  });
+
+  it('skips a bad subject removal date and keeps a typed company name', async () => {
+    const { ai } = fakeCpsAi([
+      {
+        property_number: 1,
+        purchase_price: 800000,
+        deposits: [],
+        completion_date: null,
+        subject_removal_date: 'two weeks after acceptance',
+        purchaser_company: 'Other Ltd.',
+      },
+    ]);
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 1);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+    await request(app)
+      .patch(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth())
+      .send({ companyName: 'Typed Holdings' });
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    expect(response.status).toBe(201);
+    expect(response.body[0].purchasePrice).toBe('800000');
+    const caseResponse = await request(app)
+      .get(`/api/v1/extract/cases/${caseId}`)
+      .set('Authorization', brokerAuth());
+    expect(caseResponse.body.subjectRemovalDate).toBeNull();
+    expect(caseResponse.body.companyName).toBe('Typed Holdings');
   });
 
   it('keeps the existing case date when the contract has no completion date', async () => {

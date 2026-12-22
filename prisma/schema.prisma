@@ -49,11 +49,34 @@ model Case {
   status              CaseStatus      @default(OLD) @map("status")
   borrowerId          String?         @map("borrower_id") @db.Uuid
 
+  // Executive summary details. Percentages are stored as 65 = 65%.
+  isConstruction       Boolean   @default(false) @map("is_construction")
+  mortgageType         String?   @map("mortgage_type")
+  purpose              String?
+  useOfFunds           String?   @map("use_of_funds")
+  exitStrategy         String?   @map("exit_strategy")
+  companyName          String?   @map("company_name")
+  constructionTimeline String?   @map("construction_timeline")
+  subjectRemovalDate   DateTime? @map("subject_removal_date")
+  equityInPlace        Decimal?  @map("equity_in_place") @db.Decimal(14, 2)
+  assignmentFee        Decimal?  @map("assignment_fee") @db.Decimal(14, 2)
+  constructionCost     Decimal?  @map("construction_cost") @db.Decimal(14, 2)
+  targetLtv            Decimal?  @map("target_ltv") @db.Decimal(5, 2)
+  landLtv              Decimal?  @map("land_ltv") @db.Decimal(5, 2)
+  costLtv              Decimal?  @map("cost_ltv") @db.Decimal(5, 2)
+  constructionBudget   Json      @default("[]") @map("construction_budget")
+  builderProjects      Json      @default("[]") @map("builder_projects")
+
   applications Application[]
   properties   Property[]
   borrower     Borrower?      @relation(fields: [borrowerId], references: [borrowerId])
   conversation Conversation?
   intake       CaseIntake?
+
+  documents        Document[]
+  documentRequests DocumentRequest[]
+  pipelineSteps    PipelineStep[]
+  notifications    Notification[]
 
   @@map("case")
 }
@@ -72,6 +95,9 @@ model Application {
   taxYear        Int?            @map("tax_year")
   // Null unless the case is an ASSIGNMENT.
   assignmentRole AssignmentRole? @map("assignment_role")
+  // Read from the application form. Used for net worth when there is no PNW statement.
+  totalAssets      Decimal? @map("total_assets") @db.Decimal(14, 2)
+  totalLiabilities Decimal? @map("total_liabilities") @db.Decimal(14, 2)
   caseId         String          @map("case_id") @db.Uuid
 
   case                Case               @relation(fields: [caseId], references: [caseId])
@@ -118,6 +144,21 @@ model Property {
   depositGiven    Decimal? @map("deposite_given") @db.Decimal(12, 2)
   // Market value from the appraisal report, or TBC when unknown.
   valuation       String   @default("TBC") @map("valuation")
+
+  asCompletedValue       Decimal? @map("as_completed_value") @db.Decimal(14, 2)
+  asCompletedIncludesGst Boolean? @map("as_completed_includes_gst")
+  landValue              Decimal? @map("land_value") @db.Decimal(14, 2)
+  monthlyRent            Decimal? @map("monthly_rent") @db.Decimal(14, 2)
+  appraiser              String?
+  tenant                 String?
+  description            String?
+  // Square feet.
+  lotSize                Decimal? @map("lot_size") @db.Decimal(12, 2)
+  livingSpace            Decimal? @map("living_space") @db.Decimal(12, 2)
+  yearBuilt              Int?     @map("year_built")
+  bedrooms               Int?
+  bathrooms              Decimal? @db.Decimal(4, 1)
+  existingMortgages      Json     @default("[]") @map("existing_mortgages")
 
   caseId String @map("case_id") @db.Uuid
 
@@ -212,4 +253,108 @@ model CaseIntake {
   case     Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
   borrower Borrower @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
   @@map("case_intake")
+}
+
+// What a document is for, not its file format. CONSENT and OTHER are never extracted.
+enum DocumentType {
+  APPLICATION
+  CREDIT_BUREAU
+  ANNUAL_INCOME
+  NET_WORTH
+  APPRAISAL
+  PURCHASE_CONTRACT
+  MORTGAGE_STATEMENT
+  RENT_SCHEDULE
+  CONSTRUCTION_BUDGET
+  BUILDER_BIO
+  CONSENT
+  OTHER
+}
+
+// PENDING until the browser's upload to the bucket is confirmed.
+enum DocumentStatus {
+  PENDING
+  UPLOADED
+}
+
+enum UploadedBy {
+  BORROWER
+  BROKER
+}
+
+enum StepStatus {
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum NotificationKind {
+  CONSENT_UPLOADED
+  DOCUMENT_UPLOADED
+  REQUIRED_DOCUMENTS_READY
+  PIPELINE_FINISHED
+}
+
+model Document {
+  documentId String         @id @default(uuid(7)) @map("document_id") @db.Uuid
+  caseId     String         @map("case_id") @db.Uuid
+  type       DocumentType
+  // Object name in the storage bucket, made by the server.
+  objectId   String         @unique @map("object_id")
+  filename   String
+  mimeType   String         @map("mime_type")
+  sizeBytes  Int            @map("size_bytes")
+  uploadedBy UploadedBy     @map("uploaded_by")
+  status     DocumentStatus @default(PENDING)
+  createdAt  DateTime       @default(now()) @map("created_at")
+  uploadedAt DateTime?      @map("uploaded_at")
+
+  case Case @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("document")
+}
+
+// The documents the broker asks the borrower for. No rows = the default list.
+model DocumentRequest {
+  caseId   String       @map("case_id") @db.Uuid
+  type     DocumentType
+  required Boolean
+
+  case Case @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+
+  @@id([caseId, type])
+  @@map("document_request")
+}
+
+// The last run of one extraction step of a case.
+model PipelineStep {
+  caseId      String       @map("case_id") @db.Uuid
+  type        DocumentType
+  status      StepStatus
+  error       String?
+  errorCode   String?      @map("error_code")
+  // The documents this run read.
+  documentIds String[]     @map("document_ids")
+  startedAt   DateTime     @map("started_at")
+  finishedAt  DateTime?    @map("finished_at")
+
+  case Case @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+
+  @@id([caseId, type])
+  @@map("pipeline_step")
+}
+
+model Notification {
+  notificationId String           @id @default(uuid(7)) @map("notification_id") @db.Uuid
+  caseId         String           @map("case_id") @db.Uuid
+  kind           NotificationKind
+  message        String
+  readAt         DateTime?        @map("read_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  case Case @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@map("notification")
 }

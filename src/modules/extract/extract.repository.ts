@@ -5,6 +5,7 @@ import type {
   Prisma,
   PrismaClient,
 } from '../../generated/prisma/client';
+import { planMerge } from './applicant-merge';
 import type { ApplicationUpdateData, CaseUpdateData, CreateCaseData } from './extract.schemas';
 
 export type CreditScoreUpdate = { applicationId: string; creditScore: number };
@@ -12,6 +13,9 @@ export type CreditScoreUpdate = { applicationId: string; creditScore: number };
 export type AnnualIncomeUpdate = { applicationId: string; annualIncome: number; taxYear: number };
 
 export type NewApplication = { name: string; assignmentRole: AssignmentRole | null };
+
+// `changed` = a person was added or removed.
+export type MergeResult = { applications: Application[]; changed: boolean };
 
 // Services depend on this type, so tests can pass an in-memory fake.
 export type ExtractRepository = {
@@ -29,6 +33,7 @@ export type ExtractRepository = {
   updateCreditScores(updates: CreditScoreUpdate[]): Promise<void>;
   updateAnnualIncomes(updates: AnnualIncomeUpdate[]): Promise<Application[]>;
   addCaseCost(caseId: string, cost: number): Promise<void>;
+  mergeApplicants(caseId: string, people: NewApplication[]): Promise<MergeResult>;
 };
 
 export class PrismaExtractRepository implements ExtractRepository {
@@ -46,6 +51,7 @@ export class PrismaExtractRepository implements ExtractRepository {
         dealType: data.dealType,
         transactionType: data.transactionType,
         purchaseType: data.purchaseType,
+        isConstruction: data.isConstruction,
       },
     });
   }
@@ -75,6 +81,10 @@ export class PrismaExtractRepository implements ExtractRepository {
       this.prisma.application.deleteMany({ where: { caseId } }),
       this.prisma.property.deleteMany({ where: { caseId } }),
       this.prisma.caseIntake.deleteMany({ where: { caseId } }),
+      this.prisma.document.deleteMany({ where: { caseId } }),
+      this.prisma.documentRequest.deleteMany({ where: { caseId } }),
+      this.prisma.pipelineStep.deleteMany({ where: { caseId } }),
+      this.prisma.notification.deleteMany({ where: { caseId } }),
       this.prisma.conversation.updateMany({ where: { caseId }, data: { caseId: null } }),
       this.prisma.case.delete({ where: { caseId } }),
     ]);
@@ -100,6 +110,30 @@ export class PrismaExtractRepository implements ExtractRepository {
       where: { caseId },
       orderBy: { applicationId: 'asc' },
     });
+  }
+
+  // One transaction, so a failure never leaves the case with half of its people.
+  async mergeApplicants(caseId: string, people: NewApplication[]) {
+    const changed = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.application.findMany({ where: { caseId } });
+      const plan = planMerge(existing, people);
+
+      for (const row of plan.keep) {
+        await tx.application.update({
+          where: { applicationId: row.applicationId },
+          data: { assignmentRole: row.assignmentRole },
+        });
+      }
+      await tx.application.createMany({
+        data: plan.create.map((person) => ({ ...person, caseId })),
+      });
+      // Their financial records and applicant links go by ON DELETE CASCADE.
+      await tx.application.deleteMany({ where: { applicationId: { in: plan.deleteIds } } });
+
+      return plan.create.length > 0 || plan.deleteIds.length > 0;
+    });
+    const applications = await this.listApplications(caseId);
+    return { applications, changed };
   }
 
   findApplication(applicationId: string) {

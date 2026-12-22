@@ -1,4 +1,5 @@
 import { type Application, type Case, Prisma } from '../../src/generated/prisma/client';
+import { planMerge } from '../../src/modules/extract/applicant-merge';
 import type {
   AnnualIncomeUpdate,
   CreditScoreUpdate,
@@ -10,6 +11,19 @@ import type {
   CaseUpdateData,
   CreateCaseData,
 } from '../../src/modules/extract/extract.schemas';
+import { applyUpdate } from './apply-update';
+
+const CASE_MONEY_KEYS = [
+  'serviceCost',
+  'requestedLoanAmount',
+  'equityInPlace',
+  'assignmentFee',
+  'constructionCost',
+  'targetLtv',
+  'landLtv',
+  'costLtv',
+];
+const APPLICATION_MONEY_KEYS = ['annualIncome', 'totalAssets', 'totalLiabilities'];
 
 export class InMemoryExtractRepository implements ExtractRepository {
   private cases: Case[] = [];
@@ -27,6 +41,22 @@ export class InMemoryExtractRepository implements ExtractRepository {
       serviceCost: null,
       requestedLoanAmount: null,
       aiCost: new Prisma.Decimal(0),
+      isConstruction: data.isConstruction ?? false,
+      mortgageType: null,
+      purpose: null,
+      useOfFunds: null,
+      exitStrategy: null,
+      companyName: null,
+      constructionTimeline: null,
+      subjectRemovalDate: null,
+      equityInPlace: null,
+      assignmentFee: null,
+      constructionCost: null,
+      targetLtv: null,
+      landLtv: null,
+      costLtv: null,
+      constructionBudget: [],
+      builderProjects: [],
       status: 'OLD',
       borrowerId: null,
     };
@@ -49,17 +79,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
     const row = await this.findCase(caseId);
     if (!row) throw new Error(`no case ${caseId}`);
 
-    if (data.caseName !== undefined) row.caseName = data.caseName;
-    if (data.noOfApplicant !== undefined) row.noOfApplicant = data.noOfApplicant;
-    if (data.dealType !== undefined) row.dealType = data.dealType;
-    if (data.transactionType !== undefined) row.transactionType = data.transactionType;
-    if (data.purchaseType !== undefined) row.purchaseType = data.purchaseType;
-    if (data.completionDate !== undefined) row.completionDate = data.completionDate;
-    if (data.serviceCost !== undefined) row.serviceCost = new Prisma.Decimal(data.serviceCost);
-    if (data.requestedLoanAmount !== undefined) {
-      row.requestedLoanAmount = new Prisma.Decimal(data.requestedLoanAmount);
-    }
-    if (data.status !== undefined) row.status = data.status;
+    applyUpdate(row, data, CASE_MONEY_KEYS);
     return row;
   }
 
@@ -94,6 +114,8 @@ export class InMemoryExtractRepository implements ExtractRepository {
         annualIncome: null,
         taxYear: null,
         assignmentRole: applicant.assignmentRole,
+        totalAssets: null,
+        totalLiabilities: null,
         caseId,
       };
       this.applications.push(row);
@@ -109,6 +131,26 @@ export class InMemoryExtractRepository implements ExtractRepository {
     return rows;
   }
 
+  async mergeApplicants(caseId: string, people: NewApplication[]) {
+    const plan = planMerge(await this.listApplications(caseId), people);
+    for (const row of plan.keep) {
+      await this.updateApplication(row.applicationId, { assignmentRole: row.assignmentRole });
+    }
+    await this.createApplications(caseId, plan.create);
+    for (const applicationId of plan.deleteIds) {
+      await this.deleteApplication(applicationId);
+    }
+    const changed = plan.create.length > 0 || plan.deleteIds.length > 0;
+    return { applications: await this.listApplications(caseId), changed };
+  }
+
+  // Test setup: what the chatbot does when it opens a case for a borrower.
+  async setBorrower(caseId: string, borrowerId: string) {
+    const row = await this.findCase(caseId);
+    if (!row) throw new Error(`no case ${caseId}`);
+    row.borrowerId = borrowerId;
+  }
+
   async findApplication(applicationId: string) {
     for (const row of this.applications) {
       if (row.applicationId === applicationId) return row;
@@ -120,11 +162,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
     const row = await this.findApplication(applicationId);
     if (!row) throw new Error(`no application ${applicationId}`);
 
-    if (data.name !== undefined) row.name = data.name;
-    if (data.annualIncome !== undefined) row.annualIncome = new Prisma.Decimal(data.annualIncome);
-    if (data.taxYear !== undefined) row.taxYear = data.taxYear;
-    if (data.creditScore !== undefined) row.creditScore = data.creditScore;
-    if (data.assignmentRole !== undefined) row.assignmentRole = data.assignmentRole;
+    applyUpdate(row, data, APPLICATION_MONEY_KEYS);
     return row;
   }
 

@@ -53,6 +53,7 @@ export class IntakeService {
 
     const { plan, applied } = buildApprovePlan(intake, caseRow);
     const row = await this.repository.approve(caseId, plan);
+    // Later: email the borrower the link to the consent page from here.
     return { intake: toIntakeResponse(row), applied };
   }
 

@@ -1,6 +1,10 @@
 export { AnnualIncomeExtractor } from './annual-income.extractor';
 export { ApplicationExtractor } from './application.extractor';
 export { AppraisalExtractor } from './appraisal.extractor';
+export { BuilderBioExtractor } from './builder-bio.extractor';
+export { ConstructionBudgetExtractor } from './construction-budget.extractor';
+export { MortgageStatementExtractor } from './mortgage-statement.extractor';
+export { RentScheduleExtractor } from './rent-schedule.extractor';
 export { CpsExtractor } from './cps.extractor';
 export { CreditScoreExtractor } from './credit-score.extractor';
 export { PnwExtractor } from './pnw.extractor';
