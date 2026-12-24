@@ -492,6 +492,24 @@ PDF, PNG or JPEG, at most 20 MB and 20 per type. Errors: `404 document_not_found
 
 Errors in this order: `404 case_not_found`, `403 not_approved`, then for anything but the consent form `403 consent_required`, `403 type_not_requested`.
 
+### Consent (borrower token, under `/borrower/cases/:caseId`)
+
+The borrower signs on the page: they tick each statement, type their name and draw or type a signature. The server makes the
+signed PDF (saved as the case's `CONSENT` document) and keeps a signing record that is never changed or deleted.
+
+- `GET /consent` → `{ caseId, caseName, form, accountName, signed, uploaded }`.
+  `form`: `{ version, title, intro, statements: [{ id, title, text }], electronicSignature: { id, title, text }, notes, sha256 }`.
+  `signed`: `{ consentId, formVersion, signerName, signatureMethod, signedAt, timeZone, recordSha256 }` or null.
+  `uploaded`: a `CaseDocument` when the consent was uploaded as a file before signing on the page existed, else null.
+- `POST /consent` `{ formVersion, formSha256, accepted: [statementId], signerName, signatureMethod: 'DRAWN' | 'TYPED', signature, timeZone? }`
+  → `201` the `signed` object above. `signature` is a PNG as base64 (a `data:image/png;base64,` prefix is allowed), at most 300 KB.
+  `accepted` must hold every statement id and the electronic signature id. `signerName` must start with the account's first
+  name and end with its last name (case, accents and punctuation ignored). Send the browser's IP and user agent in
+  `X-Client-Ip` and `X-Client-User-Agent`; without them the caller's own are recorded.
+  Errors after the guards above: `409 consent_already_signed`, `409 form_outdated` (reload the form), `400 statements_not_accepted`,
+  `400 name_mismatch`, `400 invalid_signature`, `503 storage_unavailable`.
+- `GET /consent/pdf` → `{ url }` to the signed PDF, valid 10 minutes. `404 consent_not_signed` before signing.
+
 ### Broker token, under `/cases/:caseId`
 
 - `GET /documents` → `{ caseId, borrower, decision, consent, requests, requestsSaved, documents, steps, running }`.
@@ -504,8 +522,13 @@ Errors in this order: `404 case_not_found`, `403 not_approved`, then for anythin
 - `PUT /document-requests` `{ requests: [{ type, required }] }` → the saved list (no `CONSENT`, no duplicates).
 - `POST /documents`, `POST /documents/:documentId/complete`
 - `PATCH /documents/:documentId` `{ type }` → moves it. `DELETE /documents/:documentId` → `204`.
-  `400 consent_locked` when the consent category is involved (deleting a consent is allowed), `409 pipeline_running` while reading.
+  `400 consent_locked` when the consent category is involved (deleting a consent is allowed; its signing record stays), `409 pipeline_running` while reading.
 - `GET /documents/:documentId/preview` → `{ url, mimeType, filename }`, valid 10 minutes.
+- `GET /consent` → `{ caseId, records }`, newest first, every signature ever made on the case (also after its document or the
+  case was deleted). Each record has the full signing record (`signerName`, `accountName`, `accountEmail`, `accountPhone`,
+  `signedAt`, `ipAddress`, `userAgent`, `timeZone`, `formVersion`, `acceptedStatements`, the fingerprints, `documentId`) and is
+  checked again on every call: `checks: { form, signature, record, pdf, seal }` and `verified` (all true). `pdf` is null when
+  storage could not be read. A false check means the stored record, signature or PDF changed after signing.
 - `POST /pipeline` `{ mode: 'pending' | 'all' | 'one', type? }` → `202 { running: true }`. Poll `GET /documents` until `running` is false.
   Errors: `409 pipeline_running`, `409 nothing_to_run`, `400 type_not_extractable`.
 

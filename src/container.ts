@@ -12,6 +12,13 @@ import {
   PrismaBorrowerRepository,
 } from './modules/borrower/borrower.repository';
 import { BorrowerService } from './modules/borrower/borrower.service';
+import { consentSealKey } from './modules/consent/consent-record';
+import { ConsentController } from './modules/consent/consent.controller';
+import {
+  type ConsentRepository,
+  PrismaConsentRepository,
+} from './modules/consent/consent.repository';
+import { ConsentService } from './modules/consent/consent.service';
 import { DocumentController } from './modules/documents/document.controller';
 import { DocumentService } from './modules/documents/document.service';
 import {
@@ -71,6 +78,7 @@ export type Overrides = {
   borrower?: BorrowerRepository;
   intake?: IntakeRepository;
   documents?: DocumentRepository;
+  consent?: ConsentRepository;
   storage?: DocumentStorage;
   mailer?: Mailer;
 };
@@ -111,6 +119,9 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
 
   let documentRepository: DocumentRepository = new PrismaDocumentRepository(prisma);
   if (overrides.documents) documentRepository = overrides.documents;
+
+  let consentRepository: ConsentRepository = new PrismaConsentRepository(prisma);
+  if (overrides.consent) consentRepository = overrides.consent;
 
   let storage: DocumentStorage | null = null;
   if (overrides.storage) {
@@ -170,6 +181,15 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   );
   const documentService = new DocumentService(documentRepository, storage, pipelineService, logger);
   const documentController = new DocumentController(documentService, pipelineService);
+  const consentController = new ConsentController(
+    new ConsentService(
+      documentRepository,
+      consentRepository,
+      storage,
+      consentSealKey(config),
+      logger,
+    ),
+  );
   const notificationController = new NotificationController(
     new NotificationService(documentRepository),
   );
@@ -229,6 +249,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     propertyController,
     summaryController,
     documentController,
+    consentController,
     notificationController,
     pipelineService,
     extractControllers,

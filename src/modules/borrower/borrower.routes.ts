@@ -1,12 +1,14 @@
 import { Router } from 'express';
 
 import { requireRole } from '../auth/require-auth';
+import type { ConsentController } from '../consent/consent.controller';
 import type { DocumentController } from '../documents/document.controller';
 import type { BorrowerController } from './borrower.controller';
 
 export function borrowerRoutes(
   controller: BorrowerController,
   documentController: DocumentController,
+  consentController: ConsentController,
   secret: string,
 ) {
   const router = Router();
@@ -27,6 +29,11 @@ export function borrowerRoutes(
     '/cases/:caseId/documents/:documentId/complete',
     documentController.completeForBorrower,
   );
+
+  // The consent is signed on the page; the signed PDF is made by the server.
+  router.get('/cases/:caseId/consent', consentController.getForBorrower);
+  router.post('/cases/:caseId/consent', consentController.sign);
+  router.get('/cases/:caseId/consent/pdf', consentController.pdfForBorrower);
 
   return router;
 }

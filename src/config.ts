@@ -22,6 +22,9 @@ const ConfigSchema = z.object({
   // Email through Resend. Sending answers 503 until both are set; empty counts as unset.
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
+  // Seals signed consents (HMAC-SHA256). Set it in production and never change it, or older seals
+  // stop checking out. Unset or empty, a key derived from JWT_SECRET is used.
+  CONSENT_SEAL_KEY: z.union([z.literal(''), z.string().min(32)]).optional(),
   // The borrower app: the links in emails open it.
   BORROWER_APP_URL: z
     .url()

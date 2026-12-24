@@ -35,6 +35,17 @@ export class InMemoryDocumentStorage implements DocumentStorage {
     return file.bytes;
   }
 
+  async write(objectId: string, bytes: Uint8Array, mimeType: string) {
+    this.files.set(objectId, { bytes, mimeType });
+  }
+
+  // Test setup: changes a stored file, as someone editing the bucket would.
+  replace(objectId: string, bytes: Uint8Array) {
+    const file = this.files.get(objectId);
+    if (!file) throw new Error(`no object ${objectId}`);
+    this.files.set(objectId, { ...file, bytes });
+  }
+
   async delete(objectId: string) {
     this.files.delete(objectId);
   }

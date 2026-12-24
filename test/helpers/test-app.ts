@@ -6,12 +6,14 @@ import type { Mailer } from '../../src/mail/mailer';
 import type { AuthRepository } from '../../src/modules/auth/auth.repository';
 import { signToken } from '../../src/modules/auth/token';
 import type { BorrowerRepository } from '../../src/modules/borrower/borrower.repository';
+import type { ConsentRepository } from '../../src/modules/consent/consent.repository';
 import type { DocumentRepository } from '../../src/modules/documents/documents.repository';
 import type { ExtractRepository } from '../../src/modules/extract/extract.repository';
 import type { FinancialRecordRepository } from '../../src/modules/extract/financial-record.repository';
 import type { PropertyRepository } from '../../src/modules/extract/property.repository';
 import type { IntakeRepository } from '../../src/modules/intake/intake.repository';
 import type { DocumentStorage } from '../../src/storage/document-storage';
+import { InMemoryConsentRepository } from './in-memory-consent-repository';
 import { InMemoryDocumentRepository } from './in-memory-document-repository';
 import { InMemoryDocumentStorage } from './in-memory-document-storage';
 import { InMemoryExtractRepository } from './in-memory-extract-repository';
@@ -45,6 +47,7 @@ export function createTestApp(
     borrower?: BorrowerRepository;
     intake?: IntakeRepository;
     documents?: DocumentRepository;
+    consent?: ConsentRepository;
     storage?: DocumentStorage;
     mailer?: Mailer;
   } = {},
@@ -54,6 +57,8 @@ export function createTestApp(
   const property = options.property ?? new InMemoryPropertyRepository();
   const documents =
     options.documents ?? new InMemoryDocumentRepository(extract as InMemoryExtractRepository);
+  const consent =
+    options.consent ?? new InMemoryConsentRepository(documents as InMemoryDocumentRepository);
   const storage = options.storage ?? new InMemoryDocumentStorage();
   const container = createContainer(testConfig, {
     extract,
@@ -64,6 +69,7 @@ export function createTestApp(
     borrower: options.borrower,
     intake: options.intake,
     documents,
+    consent,
     storage,
     mailer: options.mailer,
   });
@@ -71,6 +77,7 @@ export function createTestApp(
 }
 
 export {
+  InMemoryConsentRepository,
   InMemoryDocumentRepository,
   InMemoryDocumentStorage,
   InMemoryExtractRepository,

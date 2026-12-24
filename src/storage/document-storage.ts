@@ -9,6 +9,8 @@ export type DocumentStorage = {
   createPreviewUrl(objectId: string, filename: string): string;
   stat(objectId: string): Promise<StoredObject | null>;
   read(objectId: string): Promise<Uint8Array>;
+  // For files the server makes itself, such as a signed consent.
+  write(objectId: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   delete(objectId: string): Promise<void>;
 };
 
@@ -62,6 +64,10 @@ export class GcsDocumentStorage implements DocumentStorage {
 
   read(objectId: string) {
     return this.client.file(objectId).bytes();
+  }
+
+  async write(objectId: string, bytes: Uint8Array, mimeType: string) {
+    await this.client.write(objectId, bytes, { type: mimeType });
   }
 
   async delete(objectId: string) {

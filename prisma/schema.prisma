@@ -319,7 +319,9 @@ model Document {
   createdAt  DateTime       @default(now()) @map("created_at")
   uploadedAt DateTime?      @map("uploaded_at")
 
-  case Case @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  case          Case           @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  // Set when this is the PDF made from a signed consent.
+  consentRecord ConsentRecord?
 
   @@index([caseId])
   @@map("document")
@@ -367,4 +369,60 @@ model Notification {
 
   @@index([createdAt])
   @@map("notification")
+}
+
+enum SignatureMethod {
+  DRAWN
+  TYPED
+}
+
+// Evidence of one consent signature: the exact form the borrower saw, what they ticked, who they
+// were signed in as, and how, when and from where they signed. Rows are never changed or deleted
+// (a trigger enforces it) and outlive their case: caseId and borrowerId are plain ids, not links,
+// so they keep their value after a deletion. See src/modules/consent for the fingerprints and seal.
+model ConsentRecord {
+  consentId  String  @id @map("consent_id") @db.Uuid
+  caseId     String  @map("case_id") @db.Uuid
+  borrowerId String  @map("borrower_id") @db.Uuid
+  // The CONSENT document made from it, shown to the broker. Null once that document is deleted.
+  documentId String? @unique @map("document_id") @db.Uuid
+  // Copied in, so the record still reads on its own after the case is gone.
+  caseName   String  @map("case_name")
+
+  // The form as shown: its version, every word of it, and the SHA-256 of that text.
+  formVersion        String   @map("form_version")
+  formText           Json     @map("form_text")
+  formSha256         String   @map("form_sha256")
+  acceptedStatements String[] @map("accepted_statements")
+
+  // The name the borrower typed, and the account they were signed in to at the time.
+  signerName      String          @map("signer_name")
+  accountName     String          @map("account_name")
+  accountEmail    String          @map("account_email")
+  accountPhone    String          @map("account_phone")
+  signatureMethod SignatureMethod @map("signature_method")
+  // The PNG exactly as the browser sent it, and its SHA-256.
+  signaturePng    Bytes           @map("signature_png")
+  signatureSha256 String          @map("signature_sha256")
+
+  // Server time. The IP address and device are as the borrower app reported them.
+  signedAt  DateTime @map("signed_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  timeZone  String?  @map("time_zone")
+
+  // SHA-256 of the fields above, printed on the PDF.
+  recordSha256 String @map("record_sha256")
+  // The signed PDF, kept apart from the case's files, and its SHA-256.
+  pdfObjectId  String @unique @map("pdf_object_id")
+  pdfSha256    String @map("pdf_sha256")
+  // HMAC-SHA256 of both fingerprints with the server's key: only the server can make one.
+  seal         String
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  document Document? @relation(fields: [documentId], references: [documentId], onDelete: SetNull)
+
+  @@index([caseId])
+  @@map("consent_record")
 }
