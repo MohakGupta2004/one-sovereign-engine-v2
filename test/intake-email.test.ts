@@ -45,15 +45,28 @@ function intakeRow(
       createdAt: new Date(),
     },
     case: approved ? { caseId: CASE_ID, caseName: 'Pramit Manna - Burnaby', status: 'OPEN' } : null,
+    consentEmailedAt: null,
+    consentEmailedTo: null,
+    consentEmailCount: 0,
     ...extra,
   } as unknown as IntakeRow;
 }
 
-// Only find is used by the email route.
-function repositoryWith(rows: IntakeRow[]): IntakeRepository {
+// The email route reads with find and saves each send with recordConsentEmail. Each app gets its
+// own copies, so one test's sends never show up in another.
+function repositoryWith(source: IntakeRow[]): IntakeRepository {
+  const rows = source.map((row) => ({ ...row }));
   return {
     find: async (intakeId) => rows.find((row) => row.intakeId === intakeId) ?? null,
     list: async () => rows,
+    recordConsentEmail: async (intakeId, sentTo, sentAt) => {
+      const row = rows.find((item) => item.intakeId === intakeId);
+      if (!row) throw new Error('no such intake');
+      row.consentEmailedAt = sentAt;
+      row.consentEmailedTo = sentTo;
+      row.consentEmailCount += 1;
+      return row;
+    },
     reject: async () => {
       throw new Error('not used');
     },
@@ -91,7 +104,12 @@ describe('POST /api/v1/intakes/:intakeId/email', () => {
 
     expect(res.status).toBe(200);
     const link = `http://localhost:3002/cases/${CASE_ID}/consent`;
-    expect(res.body).toMatchObject({ sentTo: 'borrower@example.com', link, emailId: 'email-1' });
+    expect(res.body).toMatchObject({
+      sentTo: 'borrower@example.com',
+      sentCount: 1,
+      link,
+      emailId: 'email-1',
+    });
     expect(Number.isNaN(Date.parse(res.body.sentAt))).toBe(false);
 
     expect(mailer.sent).toHaveLength(1);
@@ -103,6 +121,54 @@ describe('POST /api/v1/intakes/:intakeId/email', () => {
     expect(email.text).toContain(link);
     expect(email.text).toContain('Hi Pramit,');
     expect(email.text).toContain('the home you are buying in Burnaby, BC');
+  });
+
+  it('saves each send, so the request still shows it after a reload', async () => {
+    const app = createTestApp({ intake: repositoryWith(rows), mailer: new FakeMailer() });
+
+    const first = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+    const second = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+    expect(first.body.sentCount).toBe(1);
+    // Sending again is allowed: it is counted, and the last send is the one kept.
+    expect(second.status).toBe(200);
+    expect(second.body.sentCount).toBe(2);
+
+    const reloaded = await request(app)
+      .get(`/api/v1/intakes/${APPROVED_ID}`)
+      .set('Authorization', brokerAuth());
+    expect(reloaded.body).toMatchObject({
+      consentEmailedTo: 'borrower@example.com',
+      consentEmailedAt: second.body.sentAt,
+      consentEmailCount: 2,
+    });
+
+    const list = await request(app).get('/api/v1/intakes').set('Authorization', brokerAuth());
+    const listed = list.body.find((row: { intakeId: string }) => row.intakeId === APPROVED_ID);
+    expect(listed.consentEmailCount).toBe(2);
+  });
+
+  it('does not save a send that failed', async () => {
+    const mailer = new FakeMailer();
+    mailer.fail = new Error('Resend is down');
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+    expect(res.status).toBe(500);
+
+    const reloaded = await request(app)
+      .get(`/api/v1/intakes/${APPROVED_ID}`)
+      .set('Authorization', brokerAuth());
+    expect(reloaded.body).toMatchObject({
+      consentEmailedAt: null,
+      consentEmailedTo: null,
+      consentEmailCount: 0,
+    });
   });
 
   it('ignores a recipient or link sent in the body', async () => {

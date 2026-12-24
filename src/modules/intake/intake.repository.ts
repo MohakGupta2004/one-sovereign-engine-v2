@@ -36,6 +36,8 @@ export type IntakeRepository = {
   find(intakeId: string): Promise<IntakeRow | null>;
   reject(intakeId: string): Promise<IntakeRow>;
   approve(intakeId: string, plan: ApprovePlan): Promise<IntakeRow>;
+  // Saves that the consent link was emailed: the time and address of this send, one more in the count.
+  recordConsentEmail(intakeId: string, sentTo: string, sentAt: Date): Promise<IntakeRow>;
 };
 
 const withBorrowerAndCase = { borrower: true, case: true };
@@ -70,6 +72,25 @@ export class PrismaIntakeRepository implements IntakeRepository {
     if (claimed.count === 0) throw intakeLocked();
     return this.prisma.caseIntake.findUniqueOrThrow({
       where: { intakeId },
+      include: withBorrowerAndCase,
+    });
+  }
+
+  // An email is not a change to the request, so updatedAt (the list's "Updated" and its order) is
+  // kept as it was. Prisma only leaves it alone when it is given its current value.
+  async recordConsentEmail(intakeId: string, sentTo: string, sentAt: Date) {
+    const { updatedAt } = await this.prisma.caseIntake.findUniqueOrThrow({
+      where: { intakeId },
+      select: { updatedAt: true },
+    });
+    return this.prisma.caseIntake.update({
+      where: { intakeId },
+      data: {
+        consentEmailedAt: sentAt,
+        consentEmailedTo: sentTo,
+        consentEmailCount: { increment: 1 },
+        updatedAt,
+      },
       include: withBorrowerAndCase,
     });
   }

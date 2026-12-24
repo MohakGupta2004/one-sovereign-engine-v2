@@ -252,6 +252,10 @@ model CaseIntake {
 
   decision  IntakeDecision @default(PENDING)
   decidedAt DateTime?      @map("decided_at")
+  // The broker may email the consent link more than once: the last send, its address, and how many in all.
+  consentEmailedAt  DateTime? @map("consent_emailed_at")
+  consentEmailedTo  String?   @map("consent_emailed_to")
+  consentEmailCount Int       @default(0) @map("consent_email_count")
   createdAt DateTime       @default(now()) @map("created_at")
   updatedAt DateTime       @updatedAt @map("updated_at")
 

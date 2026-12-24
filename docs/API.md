@@ -448,6 +448,11 @@ An intake is a borrower's request: what the chatbot extracted, with `intakeId`, 
 - `POST /intakes/:intakeId/reject` → decision `REJECTED`. No case is made.
 - `POST /intakes/:intakeId/approve` → `{ intake, applied: string[] }`. Decision `APPROVED`, and the case is made
   (status `OPEN`), its id in `intake.caseId`. Both return `409 intake_locked` if the intake was already decided.
+- `POST /intakes/:intakeId/email` → `{ sentTo, sentAt, sentCount, link, emailId }`. Emails the borrower the link to sign
+  the consent and upload documents, at their account address. It can be sent again. Each send is saved on the intake:
+  `consentEmailedAt` and `consentEmailedTo` (the last send) and `consentEmailCount` (`0` = never emailed), which list
+  and detail both return. `409 no_case` before approval or after a rejection, `503 email_unavailable` without
+  `RESEND_API_KEY` / `EMAIL_FROM`, `502 email_not_sent` when Resend refuses it. A failed send is not saved.
 
 ### Case `status`
 

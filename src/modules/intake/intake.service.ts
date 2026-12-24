@@ -72,7 +72,15 @@ export class IntakeService {
     const to = row.borrower.email;
     const link = consentLink(this.borrowerAppUrl, row.case.caseId);
     const sent = await this.mailer.send(buildConsentEmail(row, to, link));
-    return { sentTo: to, sentAt: new Date().toISOString(), link, emailId: sent.id };
+    // Saved only after Resend accepts it, so a failed send is never shown as sent.
+    const saved = await this.repository.recordConsentEmail(intakeId, to, new Date());
+    return {
+      sentTo: to,
+      sentAt: saved.consentEmailedAt?.toISOString() ?? new Date().toISOString(),
+      sentCount: saved.consentEmailCount,
+      link,
+      emailId: sent.id,
+    };
   }
 
   private async findPending(intakeId: string) {
