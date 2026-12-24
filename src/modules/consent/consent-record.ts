@@ -15,8 +15,13 @@ import { type ConsentForm, canonicalJson, formSha256, sha256 } from './consent-f
  *    can recompute a SHA-256 after editing a row; no one can make a matching seal without the key.
  */
 
+// The emailed code entered to sign: where it went, when, and Resend's id for the email.
+export type EmailCheck = { codeId: string; sentTo: string; sentAt: string; messageId: string };
+
 // The facts that recordSha256 covers. Missing values are null, never undefined, so the hash of a
-// record read back from the database is the same as when it was made.
+// record read back from the database is the same as when it was made. The one exception is
+// emailCheck: records signed before codes were asked for leave it out, so their fingerprints
+// stay as they were.
 export type ConsentEvidence = {
   consentId: string;
   caseId: string;
@@ -35,6 +40,7 @@ export type ConsentEvidence = {
   ipAddress: string | null;
   userAgent: string | null;
   timeZone: string | null;
+  emailCheck?: EmailCheck;
 };
 
 export function evidenceSha256(evidence: ConsentEvidence) {
@@ -78,6 +84,19 @@ export function evidenceOf(record: ConsentRecord): ConsentEvidence {
     ipAddress: record.ipAddress,
     userAgent: record.userAgent,
     timeZone: record.timeZone,
+    ...(record.emailCodeId &&
+    record.emailCodeSentTo &&
+    record.emailCodeSentAt &&
+    record.emailCodeMessageId
+      ? {
+          emailCheck: {
+            codeId: record.emailCodeId,
+            sentTo: record.emailCodeSentTo,
+            sentAt: record.emailCodeSentAt.toISOString(),
+            messageId: record.emailCodeMessageId,
+          },
+        }
+      : {}),
   };
 }
 

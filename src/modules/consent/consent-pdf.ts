@@ -64,7 +64,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number) {
   return lines;
 }
 
-function formatSignedAt(signedAt: string, timeZone: string | null) {
+export function formatSignedAt(signedAt: string, timeZone: string | null) {
   const date = new Date(signedAt);
   const zone = timeZone ?? 'UTC';
   const text = new Intl.DateTimeFormat('en-CA', {
@@ -256,6 +256,12 @@ export async function buildConsentPdf(input: ConsentPdfInput) {
     [
       'Signed in as',
       `${evidence.accountName} · ${evidence.accountEmail} · ${evidence.accountPhone}`,
+    ],
+    [
+      'Email check',
+      evidence.emailCheck
+        ? `Code sent to ${evidence.emailCheck.sentTo} at ${evidence.emailCheck.sentAt} (UTC) and entered to sign. Email ID ${evidence.emailCheck.messageId}`
+        : 'None: signed before emailed codes were asked for',
     ],
     ['Borrower ID', evidence.borrowerId],
     ['Signature', METHOD_LABELS[evidence.signatureMethod]],

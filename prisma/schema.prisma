@@ -69,7 +69,7 @@ model Case {
 
   applications Application[]
   properties   Property[]
-  borrower     Borrower?      @relation(fields: [borrowerId], references: [borrowerId])
+  borrower     Borrower?     @relation(fields: [borrowerId], references: [borrowerId])
   // The chatbot request this case was made from (only when a broker approved one).
   intake       CaseIntake?
 
@@ -87,18 +87,18 @@ enum AssignmentRole {
 }
 
 model Application {
-  applicationId  String          @id @default(uuid(7)) @map("application_id") @db.Uuid
-  name           String
-  creditScore    Int?            @map("credit_score")
-  annualIncome   Decimal?        @map("annual_income") @db.Decimal(14, 2)
+  applicationId    String          @id @default(uuid(7)) @map("application_id") @db.Uuid
+  name             String
+  creditScore      Int?            @map("credit_score")
+  annualIncome     Decimal?        @map("annual_income") @db.Decimal(14, 2)
   // Tax year of the T1/NOA the annual income was read from.
-  taxYear        Int?            @map("tax_year")
+  taxYear          Int?            @map("tax_year")
   // Null unless the case is an ASSIGNMENT.
-  assignmentRole AssignmentRole? @map("assignment_role")
+  assignmentRole   AssignmentRole? @map("assignment_role")
   // Read from the application form. Used for net worth when there is no PNW statement.
-  totalAssets      Decimal? @map("total_assets") @db.Decimal(14, 2)
-  totalLiabilities Decimal? @map("total_liabilities") @db.Decimal(14, 2)
-  caseId         String          @map("case_id") @db.Uuid
+  totalAssets      Decimal?        @map("total_assets") @db.Decimal(14, 2)
+  totalLiabilities Decimal?        @map("total_liabilities") @db.Decimal(14, 2)
+  caseId           String          @map("case_id") @db.Uuid
 
   case                Case               @relation(fields: [caseId], references: [caseId])
   financialRecord     FinancialRecord?
@@ -167,13 +167,13 @@ model Property {
   @@map("property")
 }
 
-
 // The single admin login. No relations to anything.
 model Broker {
   brokerId     String   @id @default(uuid(7)) @map("broker_id") @db.Uuid
   username     String   @unique
   passwordHash String   @map("password_hash")
   createdAt    DateTime @default(now()) @map("created_at")
+
   @@map("broker")
 }
 
@@ -190,12 +190,13 @@ model Borrower {
   conversations Conversation[]
   cases         Case[]
   intakes       CaseIntake[]
+
   @@map("borrower")
 }
 
 // One chat thread. messages and lead are stored as the chatbot sends them.
 model Conversation {
-  conversationId String   @id @map("conversation_id")   // id made by the chatbot, max 64 chars
+  conversationId String   @id @map("conversation_id") // id made by the chatbot, max 64 chars
   borrowerId     String   @map("borrower_id") @db.Uuid
   title          String
   messages       Json     @default("[]")
@@ -205,6 +206,7 @@ model Conversation {
 
   borrower Borrower    @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
   intake   CaseIntake?
+
   @@map("conversation")
 }
 
@@ -222,10 +224,10 @@ model CaseIntake {
 
   situation             String?
   referralSource        String?  @map("referral_source")
-  transactionType       String?  @map("transaction_type")    // purchase | refinance
+  transactionType       String?  @map("transaction_type") // purchase | refinance
   propertyCity          String?  @map("property_city")
   propertyProvince      String?  @map("property_province")
-  propertyType          String?  @map("property_type")       // detached | semi_detached | townhouse | condo | multi_unit | land | other
+  propertyType          String?  @map("property_type") // detached | semi_detached | townhouse | condo | multi_unit | land | other
   propertyValue         Decimal? @map("property_value") @db.Decimal(14, 2)
   valuationSource       String?  @map("valuation_source")
   downPayment           Decimal? @map("down_payment") @db.Decimal(14, 2)
@@ -250,18 +252,19 @@ model CaseIntake {
   outcome               String?
   outcomeReason         String?  @map("outcome_reason")
 
-  decision  IntakeDecision @default(PENDING)
-  decidedAt DateTime?      @map("decided_at")
+  decision          IntakeDecision @default(PENDING)
+  decidedAt         DateTime?      @map("decided_at")
   // The broker may email the consent link more than once: the last send, its address, and how many in all.
-  consentEmailedAt  DateTime? @map("consent_emailed_at")
-  consentEmailedTo  String?   @map("consent_emailed_to")
-  consentEmailCount Int       @default(0) @map("consent_email_count")
-  createdAt DateTime       @default(now()) @map("created_at")
-  updatedAt DateTime       @updatedAt @map("updated_at")
+  consentEmailedAt  DateTime?      @map("consent_emailed_at")
+  consentEmailedTo  String?        @map("consent_emailed_to")
+  consentEmailCount Int            @default(0) @map("consent_email_count")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
 
   case         Case?         @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
   conversation Conversation? @relation(fields: [conversationId], references: [conversationId], onDelete: SetNull)
   borrower     Borrower      @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
+
   @@map("case_intake")
 }
 
@@ -411,6 +414,14 @@ model ConsentRecord {
   userAgent String?  @map("user_agent")
   timeZone  String?  @map("time_zone")
 
+  // The one-time code emailed to the account just before signing and entered to sign: proof the
+  // signer could read that inbox. Null on signatures made before codes were asked for.
+  emailCodeId        String?   @map("email_code_id") @db.Uuid
+  emailCodeSentTo    String?   @map("email_code_sent_to")
+  emailCodeSentAt    DateTime? @map("email_code_sent_at")
+  // Resend's id for that email, to look it up in Resend's logs.
+  emailCodeMessageId String?   @map("email_code_message_id")
+
   // SHA-256 of the fields above, printed on the PDF.
   recordSha256 String @map("record_sha256")
   // The signed PDF, kept apart from the case's files, and its SHA-256.
@@ -421,8 +432,44 @@ model ConsentRecord {
 
   createdAt DateTime @default(now()) @map("created_at")
 
-  document Document? @relation(fields: [documentId], references: [documentId], onDelete: SetNull)
+  document   Document?         @relation(fields: [documentId], references: [documentId], onDelete: SetNull)
+  deliveries ConsentDelivery[]
 
   @@index([caseId])
   @@map("consent_record")
+}
+
+// A one-time code emailed to the borrower, entered to sign the consent. Only an HMAC of the code
+// is kept, so the table does not give codes away.
+model ConsentCode {
+  codeId     String    @id @map("code_id") @db.Uuid
+  caseId     String    @map("case_id") @db.Uuid
+  borrowerId String    @map("borrower_id") @db.Uuid
+  sentTo     String    @map("sent_to")
+  codeHash   String    @map("code_hash")
+  // Resend's id for the email.
+  messageId  String    @map("message_id")
+  sentAt     DateTime  @map("sent_at")
+  expiresAt  DateTime  @map("expires_at")
+  // Wrong codes entered: the code stops working after a few.
+  attempts   Int       @default(0)
+  usedAt     DateTime? @map("used_at")
+
+  @@index([borrowerId, caseId, sentAt])
+  @@map("consent_code")
+}
+
+// Each time the signed PDF was emailed to the borrower: Resend's id, or why it was not sent.
+model ConsentDelivery {
+  deliveryId String   @id @map("delivery_id") @db.Uuid
+  consentId  String   @map("consent_id") @db.Uuid
+  sentTo     String   @map("sent_to")
+  messageId  String?  @map("message_id")
+  error      String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  consent ConsentRecord @relation(fields: [consentId], references: [consentId])
+
+  @@index([consentId])
+  @@map("consent_delivery")
 }

@@ -32,6 +32,12 @@ export class ConsentController {
     res.json(result);
   };
 
+  sendCode = async (req: Request, res: Response) => {
+    const caseId = parseId(req.params.caseId, 'caseId');
+    const result = await this.consentService.sendCode(res.locals.userId, caseId);
+    res.status(201).json(result);
+  };
+
   sign = async (req: Request, res: Response) => {
     const caseId = parseId(req.params.caseId, 'caseId');
     const body = parseBody(signConsentSchema, req.body);

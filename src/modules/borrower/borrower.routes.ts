@@ -32,6 +32,7 @@ export function borrowerRoutes(
 
   // The consent is signed on the page; the signed PDF is made by the server.
   router.get('/cases/:caseId/consent', consentController.getForBorrower);
+  router.post('/cases/:caseId/consent/code', consentController.sendCode);
   router.post('/cases/:caseId/consent', consentController.sign);
   router.get('/cases/:caseId/consent/pdf', consentController.pdfForBorrower);
 

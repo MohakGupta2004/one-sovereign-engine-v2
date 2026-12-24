@@ -1,6 +1,13 @@
-import type { ConsentRecord } from '../../src/generated/prisma/client';
+import type {
+  ConsentCode,
+  ConsentDelivery,
+  ConsentRecord,
+} from '../../src/generated/prisma/client';
+import { codeRequired } from '../../src/modules/consent/consent.errors';
 import type {
   ConsentRepository,
+  NewConsentCode,
+  NewConsentDelivery,
   NewConsentRecord,
   SignedDocument,
   Signer,
@@ -11,6 +18,8 @@ import type { InMemoryDocumentRepository } from './in-memory-document-repository
 export class InMemoryConsentRepository implements ConsentRepository {
   private documents: InMemoryDocumentRepository;
   private records: ConsentRecord[] = [];
+  private codes: ConsentCode[] = [];
+  private deliveries: ConsentDelivery[] = [];
   private signers = new Map<string, Signer>();
 
   constructor(documents: InMemoryDocumentRepository) {
@@ -29,6 +38,14 @@ export class InMemoryConsentRepository implements ConsentRepository {
     Object.assign(row, changes);
   }
 
+  // Test setup: moves every code's times back, as if they were sent that long ago.
+  ageCodes(milliseconds: number) {
+    for (const code of this.codes) {
+      code.sentAt = new Date(code.sentAt.getTime() - milliseconds);
+      code.expiresAt = new Date(code.expiresAt.getTime() - milliseconds);
+    }
+  }
+
   async findSigner(borrowerId: string) {
     const signer = this.signers.get(borrowerId);
     if (signer) return signer;
@@ -40,7 +57,33 @@ export class InMemoryConsentRepository implements ConsentRepository {
     };
   }
 
+  async createCode(code: NewConsentCode) {
+    this.codes.push({ ...code, attempts: 0, usedAt: null });
+  }
+
+  async latestCode(borrowerId: string, caseId: string) {
+    const rows = this.codes.filter(
+      (code) => code.borrowerId === borrowerId && code.caseId === caseId,
+    );
+    rows.sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime());
+    return rows[0] ? { ...rows[0] } : null;
+  }
+
+  async countCodesSince(borrowerId: string, caseId: string, since: Date) {
+    return this.codes.filter(
+      (code) => code.borrowerId === borrowerId && code.caseId === caseId && code.sentAt >= since,
+    ).length;
+  }
+
+  async addCodeAttempt(codeId: string) {
+    const code = this.codes.find((row) => row.codeId === codeId);
+    if (code) code.attempts += 1;
+  }
+
   async createSigned(record: NewConsentRecord, document: SignedDocument) {
+    const code = this.codes.find((row) => row.codeId === record.emailCodeId);
+    if (!code || code.usedAt) throw codeRequired();
+    code.usedAt = record.signedAt;
     await this.documents.createDocument({
       documentId: document.documentId,
       caseId: document.caseId,
@@ -53,6 +96,18 @@ export class InMemoryConsentRepository implements ConsentRepository {
     });
     await this.documents.markUploaded(document.documentId, document.sizeBytes, 'application/pdf');
     this.records.push({ ...record, formText: record.formText, createdAt: new Date() });
+  }
+
+  async createDelivery(delivery: NewConsentDelivery) {
+    const row = { ...delivery, createdAt: new Date() };
+    this.deliveries.push(row);
+    return { ...row };
+  }
+
+  async listDeliveries(consentIds: string[]) {
+    return this.deliveries
+      .filter((row) => consentIds.includes(row.consentId))
+      .map((row) => ({ ...row }));
   }
 
   async findByDocument(documentId: string) {

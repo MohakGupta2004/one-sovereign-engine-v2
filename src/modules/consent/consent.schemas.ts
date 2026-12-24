@@ -16,6 +16,11 @@ export const signConsentSchema = z.object({
     .string()
     .min(1)
     .max(Math.ceil((MAX_SIGNATURE_BYTES * 4) / 3) + 100),
+  // The code emailed to the account, which proves the signer can read that inbox.
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit code from the email.'),
   // The browser's IANA time zone, such as America/Vancouver, to print the local signing time.
   timeZone: z.string().max(64).optional(),
 });

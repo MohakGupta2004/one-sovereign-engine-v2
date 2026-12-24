@@ -3,7 +3,15 @@ import { emailNotSent } from './mail.errors';
 const RESEND_URL = 'https://api.resend.com/emails';
 const TIMEOUT_MS = 15_000;
 
-export type OutgoingEmail = { to: string; subject: string; html: string; text: string };
+export type EmailAttachment = { filename: string; content: Uint8Array };
+
+export type OutgoingEmail = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: EmailAttachment[];
+};
 
 // Services depend on this type, so tests can pass a fake that keeps what it was given.
 export type Mailer = {
@@ -47,6 +55,15 @@ export class ResendMailer implements Mailer {
           subject: email.subject,
           html: email.html,
           text: email.text,
+          // Resend takes each file as base64.
+          ...(email.attachments?.length
+            ? {
+                attachments: email.attachments.map((file) => ({
+                  filename: file.filename,
+                  content: Buffer.from(file.content).toString('base64'),
+                })),
+              }
+            : {}),
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });

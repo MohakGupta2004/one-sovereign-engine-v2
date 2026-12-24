@@ -186,6 +186,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
       documentRepository,
       consentRepository,
       storage,
+      mailer,
       consentSealKey(config),
       logger,
     ),

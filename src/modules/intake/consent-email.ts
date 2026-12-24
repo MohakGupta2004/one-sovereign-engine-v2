@@ -1,18 +1,10 @@
+import { FONT, GREEN, INK, INK_2, LINE, MUTED, WARM, escapeHtml } from '../../mail/email-style';
 import type { OutgoingEmail } from '../../mail/mailer';
 import type { IntakeRow } from './intake.repository';
 
 // The link the broker emails: the consent page, which leads on to the documents page.
 export function consentLink(borrowerAppUrl: string, caseId: string) {
   return borrowerAppUrl + '/cases/' + encodeURIComponent(caseId) + '/consent';
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function placeOf(intake: IntakeRow) {
@@ -37,22 +29,6 @@ function fileTitle(intake: IntakeRow) {
   if (intake.transactionType === 'refinance') return 'Refinance';
   return 'Mortgage request';
 }
-
-/*
- * The borrower site's own tokens (one-sovereign-borrowe-interface/app/globals.css), written as the
- * hex they give on white, since some mail clients drop rgba(). The look follows the site and its
- * Notion-derived guide: one white sheet, hairlines instead of boxes, a 500-weight headline, grey
- * text, and the black pill button as the only strong colour.
- */
-const INK = '#0d0d0d'; // --color-ink, rgba(0,0,0,.95)
-const INK_2 = '#333333'; // --color-ink-2, rgba(0,0,0,.8)
-const MUTED = '#757575'; // --color-muted, rgba(0,0,0,.54)
-const LINE = '#e6e6e6'; // --color-line, rgba(0,0,0,.1)
-const WARM = '#f6f5f4'; // --color-warm
-const GREEN = '#056647'; // --color-deep-green, only for the "File open" dot
-// Geist where the mail client loads web fonts (Apple Mail does), the system font everywhere else.
-const FONT =
-  "Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif";
 
 // The sheet takes 80% of the reading pane, up to this width. Text inside stays in columns, so
 // lines keep a readable length however wide the pane is.

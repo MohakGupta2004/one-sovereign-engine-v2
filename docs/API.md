@@ -494,20 +494,27 @@ Errors in this order: `404 case_not_found`, `403 not_approved`, then for anythin
 
 ### Consent (borrower token, under `/borrower/cases/:caseId`)
 
-The borrower signs on the page: they tick each statement, type their name and draw or type a signature. The server makes the
-signed PDF (saved as the case's `CONSENT` document) and keeps a signing record that is never changed or deleted.
+The borrower signs on the page: they tick each statement, type their name, draw or type a signature, and enter a code emailed
+to their account. The server makes the signed PDF (saved as the case's `CONSENT` document), keeps a signing record that is
+never changed or deleted, and emails the borrower a copy. Signing needs email set up (`RESEND_API_KEY`, `EMAIL_FROM`).
 
-- `GET /consent` → `{ caseId, caseName, form, accountName, signed, uploaded }`.
+- `GET /consent` → `{ caseId, caseName, form, accountName, accountEmail, code, signed, uploaded }`.
+  `code`: `{ sentTo, sentAt, expiresAt, resendAt }` for a code already emailed that still works, else null.
   `form`: `{ version, title, intro, statements: [{ id, title, text }], electronicSignature: { id, title, text }, notes, sha256 }`.
-  `signed`: `{ consentId, formVersion, signerName, signatureMethod, signedAt, timeZone, recordSha256 }` or null.
+  `signed`: `{ consentId, formVersion, signerName, signatureMethod, signedAt, timeZone, recordSha256, copy }` or null.
+  `copy`: `{ sentTo, sentAt }`, the last time the signed PDF was emailed to the borrower, or null if it never was.
   `uploaded`: a `CaseDocument` when the consent was uploaded as a file before signing on the page existed, else null.
-- `POST /consent` `{ formVersion, formSha256, accepted: [statementId], signerName, signatureMethod: 'DRAWN' | 'TYPED', signature, timeZone? }`
-  → `201` the `signed` object above. `signature` is a PNG as base64 (a `data:image/png;base64,` prefix is allowed), at most 300 KB.
+- `POST /consent/code` → `201` `{ sentTo, sentAt, expiresAt, resendAt }`. Emails a six-digit code to the account's address; it
+  works once, for 10 minutes, and stops after 5 wrong tries. `429 code_too_soon` within a minute of the last code,
+  `429 too_many_codes` after 5 in an hour, `409 consent_already_signed`, `503 email_unavailable`, `502 email_not_sent`.
+- `POST /consent` `{ formVersion, formSha256, accepted: [statementId], signerName, signatureMethod: 'DRAWN' | 'TYPED', signature, code, timeZone? }`
+  → `201` the `signed` object above. `copy` is null when the email of the copy failed; the signature still stands. `signature` is a PNG as base64 (a `data:image/png;base64,` prefix is allowed), at most 300 KB.
   `accepted` must hold every statement id and the electronic signature id. `signerName` must start with the account's first
   name and end with its last name (case, accents and punctuation ignored). Send the browser's IP and user agent in
   `X-Client-Ip` and `X-Client-User-Agent`; without them the caller's own are recorded.
   Errors after the guards above: `409 consent_already_signed`, `409 form_outdated` (reload the form), `400 statements_not_accepted`,
-  `400 name_mismatch`, `400 invalid_signature`, `503 storage_unavailable`.
+  `400 name_mismatch`, `400 invalid_signature`, `400 code_required` (no code sent, or it was used), `400 code_expired`,
+  `400 code_wrong` (the message says how many tries are left), `429 code_locked`, `503 storage_unavailable`.
 - `GET /consent/pdf` → `{ url }` to the signed PDF, valid 10 minutes. `404 consent_not_signed` before signing.
 
 ### Broker token, under `/cases/:caseId`
@@ -528,7 +535,10 @@ signed PDF (saved as the case's `CONSENT` document) and keeps a signing record t
   case was deleted). Each record has the full signing record (`signerName`, `accountName`, `accountEmail`, `accountPhone`,
   `signedAt`, `ipAddress`, `userAgent`, `timeZone`, `formVersion`, `acceptedStatements`, the fingerprints, `documentId`) and is
   checked again on every call: `checks: { form, signature, record, pdf, seal }` and `verified` (all true). `pdf` is null when
-  storage could not be read. A false check means the stored record, signature or PDF changed after signing.
+  storage could not be read. A false check means the stored record, signature or PDF changed after signing; only `seal`
+  false usually means `CONSENT_SEAL_KEY` changed since. `emailCheck`: `{ sentTo, sentAt, messageId }` of the code entered to
+  sign, or null for signatures made before codes. `copies`: `[{ sentTo, sentAt, messageId, error }]`, each email of the signed
+  PDF to the borrower, oldest first (`messageId` null and `error` set when it failed).
 - `POST /pipeline` `{ mode: 'pending' | 'all' | 'one', type? }` → `202 { running: true }`. Poll `GET /documents` until `running` is false.
   Errors: `409 pipeline_running`, `409 nothing_to_run`, `400 type_not_extractable`.
 
