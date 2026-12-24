@@ -2,6 +2,7 @@ import { type AiClient, OpenAiClient } from './ai/openai-client';
 import type { Config } from './config';
 import { createPrismaClient } from './db/prisma';
 import { createLogger } from './logger';
+import { type Mailer, ResendMailer } from './mail/mailer';
 import { AuthController } from './modules/auth/auth.controller';
 import { type AuthRepository, PrismaAuthRepository } from './modules/auth/auth.repository';
 import { AuthService } from './modules/auth/auth.service';
@@ -71,6 +72,7 @@ export type Overrides = {
   intake?: IntakeRepository;
   documents?: DocumentRepository;
   storage?: DocumentStorage;
+  mailer?: Mailer;
 };
 
 // The one place that creates objects. Every class gets what it needs through its constructor.
@@ -121,6 +123,13 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     );
   }
 
+  let mailer: Mailer | null = null;
+  if (overrides.mailer) {
+    mailer = overrides.mailer;
+  } else if (config.RESEND_API_KEY && config.EMAIL_FROM) {
+    mailer = new ResendMailer(config.RESEND_API_KEY, config.EMAIL_FROM);
+  }
+
   // Shared by the upload routes and the document pipeline.
   const applicationExtractor = new ApplicationExtractor(ai, extractRepository, logger);
   const pnwExtractor = new PnwExtractor(ai, extractRepository, financialRecordRepository);
@@ -168,7 +177,9 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   const authService = new AuthService(authRepository, config);
   const authController = new AuthController(authService);
   const borrowerController = new BorrowerController(new BorrowerService(borrowerRepository));
-  const intakeController = new IntakeController(new IntakeService(intakeRepository));
+  const intakeController = new IntakeController(
+    new IntakeService(intakeRepository, mailer, config.BORROWER_APP_URL),
+  );
 
   const caseService = new CaseService(extractRepository, documentService);
   const applicationService = new ApplicationService(extractRepository);

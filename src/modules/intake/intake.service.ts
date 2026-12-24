@@ -1,7 +1,10 @@
 import type { IntakeDecision } from '../../generated/prisma/client';
+import { emailUnavailable } from '../../mail/mail.errors';
+import type { Mailer } from '../../mail/mailer';
 import { toPublicBorrower } from '../auth/auth.service';
 import { intakeLocked } from '../borrower/borrower.errors';
-import { intakeNotFound } from './intake.errors';
+import { buildConsentEmail, consentLink } from './consent-email';
+import { intakeNotFound, noCaseYet } from './intake.errors';
 import type { ApprovePlan, IntakeRepository, IntakeRow } from './intake.repository';
 
 export function toIntakeResponse(row: IntakeRow) {
@@ -18,9 +21,14 @@ export function toIntakeResponse(row: IntakeRow) {
 
 export class IntakeService {
   private repository: IntakeRepository;
+  private mailer: Mailer | null;
+  private borrowerAppUrl: string;
 
-  constructor(repository: IntakeRepository) {
+  // mailer is null when email is not set up; sending then answers 503.
+  constructor(repository: IntakeRepository, mailer: Mailer | null, borrowerAppUrl: string) {
     this.repository = repository;
+    this.mailer = mailer;
+    this.borrowerAppUrl = borrowerAppUrl;
   }
 
   async list(decision?: IntakeDecision) {
@@ -49,8 +57,22 @@ export class IntakeService {
     const intake = await this.findPending(intakeId);
     const { plan, applied } = buildApprovePlan(intake);
     const row = await this.repository.approve(intakeId, plan);
-    // Later: email the borrower the link to the consent page from here.
+    // The borrower is not emailed here: the broker sends the consent link with emailConsentLink.
     return { intake: toIntakeResponse(row), applied };
+  }
+
+  // Emails the borrower the link to sign the consent and upload documents. The address and the
+  // link come from the stored request, never from the caller, so this cannot mail anyone else.
+  async emailConsentLink(intakeId: string) {
+    const row = await this.repository.find(intakeId);
+    if (!row) throw intakeNotFound();
+    if (!row.case) throw noCaseYet(row.decision);
+    if (!this.mailer) throw emailUnavailable();
+
+    const to = row.borrower.email;
+    const link = consentLink(this.borrowerAppUrl, row.case.caseId);
+    const sent = await this.mailer.send(buildConsentEmail(row, to, link));
+    return { sentTo: to, sentAt: new Date().toISOString(), link, emailId: sent.id };
   }
 
   private async findPending(intakeId: string) {

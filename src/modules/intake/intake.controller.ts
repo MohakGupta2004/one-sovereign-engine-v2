@@ -40,4 +40,10 @@ export class IntakeController {
     const result = await this.intakeService.approve(intakeId);
     res.json(result);
   };
+
+  emailConsentLink = async (req: Request, res: Response) => {
+    const intakeId = parseId(req.params.intakeId, 'intakeId');
+    const result = await this.intakeService.emailConsentLink(intakeId);
+    res.json(result);
+  };
 }

@@ -1,0 +1,327 @@
+import { describe, expect, it } from 'bun:test';
+import request from 'supertest';
+
+import { loadConfig } from '../src/config';
+import type { Mailer, OutgoingEmail } from '../src/mail/mailer';
+import { ResendMailer } from '../src/mail/mailer';
+import { buildConsentEmail, consentLink } from '../src/modules/intake/consent-email';
+import type { IntakeRepository, IntakeRow } from '../src/modules/intake/intake.repository';
+import { borrowerAuth, brokerAuth, createTestApp } from './helpers/test-app';
+
+const testEnv = {
+  DATABASE_URL: 'postgresql://test@localhost:1/test',
+  JWT_SECRET: 'test-secret-test-secret-123',
+};
+
+const APPROVED_ID = '01a2a112-4988-7304-8cb8-0d730f93a475';
+const PENDING_ID = '01a2a112-4988-7304-8cb8-0d730f93a476';
+const REJECTED_ID = '01a2a112-4988-7304-8cb8-0d730f93a477';
+const MISSING_ID = '01a2a112-4988-7304-8cb8-0d730f93a478';
+const CASE_ID = '01a2a112-4988-7304-8cb8-0d730f93a479';
+
+function intakeRow(
+  intakeId: string,
+  decision: IntakeRow['decision'],
+  extra: Partial<IntakeRow> = {},
+): IntakeRow {
+  const approved = decision === 'APPROVED';
+  return {
+    intakeId,
+    decision,
+    caseId: approved ? CASE_ID : null,
+    caseName: 'Pramit Manna - Burnaby',
+    transactionType: 'purchase',
+    propertyCity: 'Burnaby',
+    propertyProvince: 'BC',
+    email: 'typed-in-chat@example.com',
+    borrower: {
+      borrowerId: 'b-1',
+      username: 'pramit',
+      firstName: 'Pramit',
+      lastName: 'Manna',
+      email: 'borrower@example.com',
+      phone: '+16045550100',
+      passwordHash: 'x',
+      createdAt: new Date(),
+    },
+    case: approved ? { caseId: CASE_ID, caseName: 'Pramit Manna - Burnaby', status: 'OPEN' } : null,
+    ...extra,
+  } as unknown as IntakeRow;
+}
+
+// Only find is used by the email route.
+function repositoryWith(rows: IntakeRow[]): IntakeRepository {
+  return {
+    find: async (intakeId) => rows.find((row) => row.intakeId === intakeId) ?? null,
+    list: async () => rows,
+    reject: async () => {
+      throw new Error('not used');
+    },
+    approve: async () => {
+      throw new Error('not used');
+    },
+  };
+}
+
+class FakeMailer implements Mailer {
+  sent: OutgoingEmail[] = [];
+  fail: Error | null = null;
+
+  async send(email: OutgoingEmail) {
+    if (this.fail) throw this.fail;
+    this.sent.push(email);
+    return { id: 'email-' + this.sent.length };
+  }
+}
+
+const rows = [
+  intakeRow(APPROVED_ID, 'APPROVED'),
+  intakeRow(PENDING_ID, 'PENDING'),
+  intakeRow(REJECTED_ID, 'REJECTED'),
+];
+
+describe('POST /api/v1/intakes/:intakeId/email', () => {
+  it('emails the borrower the consent link of the case', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(200);
+    const link = `http://localhost:3002/cases/${CASE_ID}/consent`;
+    expect(res.body).toMatchObject({ sentTo: 'borrower@example.com', link, emailId: 'email-1' });
+    expect(Number.isNaN(Date.parse(res.body.sentAt))).toBe(false);
+
+    expect(mailer.sent).toHaveLength(1);
+    const email = mailer.sent[0];
+    // The account address, which is the one they sign in with, not the one typed in the chat.
+    expect(email.to).toBe('borrower@example.com');
+    expect(email.subject).toContain('consent');
+    expect(email.html).toContain(`href="${link}"`);
+    expect(email.text).toContain(link);
+    expect(email.text).toContain('Hi Pramit,');
+    expect(email.text).toContain('the home you are buying in Burnaby, BC');
+  });
+
+  it('ignores a recipient or link sent in the body', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth())
+      .send({ to: 'someone-else@example.com', link: 'https://evil.example.com' });
+
+    expect(res.status).toBe(200);
+    expect(mailer.sent[0].to).toBe('borrower@example.com');
+    expect(mailer.sent[0].html).not.toContain('evil.example.com');
+  });
+
+  it('answers 409 while the request waits for a decision', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${PENDING_ID}/email`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('no_case');
+    expect(res.body.error.message).toContain('Approve the request first');
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('answers 409 for a rejected request', async () => {
+    const app = createTestApp({ intake: repositoryWith(rows), mailer: new FakeMailer() });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${REJECTED_ID}/email`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('rejected');
+  });
+
+  it('answers 404 for an unknown request and 400 for a bad id', async () => {
+    const app = createTestApp({ intake: repositoryWith(rows), mailer: new FakeMailer() });
+
+    const missing = await request(app)
+      .post(`/api/v1/intakes/${MISSING_ID}/email`)
+      .set('Authorization', brokerAuth());
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('intake_not_found');
+
+    const bad = await request(app)
+      .post('/api/v1/intakes/not-a-uuid/email')
+      .set('Authorization', brokerAuth());
+    expect(bad.status).toBe(400);
+  });
+
+  it('answers 503 when email is not set up', async () => {
+    // testConfig has no RESEND_API_KEY, so no mailer is made.
+    const app = createTestApp({ intake: repositoryWith(rows) });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('email_unavailable');
+  });
+
+  it('passes on why the email was not sent', async () => {
+    const mailer = new FakeMailer();
+    const failure = await new ResendMailer('re_test', 'A <a@example.com>', async () =>
+      Response.json(
+        { statusCode: 403, name: 'validation_error', message: 'Domain not verified.' },
+        { status: 403 },
+      ),
+    )
+      .send({ to: 'x@example.com', subject: 's', html: 'h', text: 't' })
+      .catch((error: Error) => error);
+    mailer.fail = failure as Error;
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(502);
+    expect(res.body.error).toEqual({
+      code: 'email_not_sent',
+      message: 'The email was not sent: Domain not verified.',
+    });
+  });
+
+  it('is for brokers only', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(rows), mailer });
+
+    const noToken = await request(app).post(`/api/v1/intakes/${APPROVED_ID}/email`);
+    expect(noToken.status).toBe(401);
+
+    const borrower = await request(app)
+      .post(`/api/v1/intakes/${APPROVED_ID}/email`)
+      .set('Authorization', borrowerAuth());
+    expect(borrower.status).toBe(403);
+    expect(mailer.sent).toHaveLength(0);
+  });
+});
+
+describe('ResendMailer', () => {
+  it('posts the email to Resend with the key and sender', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const mailer = new ResendMailer(
+      're_123',
+      'RealtyGenie <no-reply@example.com>',
+      async (url, init) => {
+        calls.push({ url, init });
+        return Response.json({ id: 'abc' });
+      },
+    );
+
+    const result = await mailer.send({
+      to: 'b@example.com',
+      subject: 'S',
+      html: '<p>H</p>',
+      text: 'T',
+    });
+
+    expect(result).toEqual({ id: 'abc' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://api.resend.com/emails');
+    expect(calls[0].init.method).toBe('POST');
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer re_123');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      from: 'RealtyGenie <no-reply@example.com>',
+      to: ['b@example.com'],
+      subject: 'S',
+      html: '<p>H</p>',
+      text: 'T',
+    });
+  });
+
+  it('turns a network failure into a 502', async () => {
+    const mailer = new ResendMailer('re_123', 'A <a@example.com>', async () => {
+      throw new TypeError('fetch failed');
+    });
+    const error = await mailer
+      .send({ to: 'b@example.com', subject: 'S', html: 'H', text: 'T' })
+      .catch((e) => e);
+    expect(error.status).toBe(502);
+    expect(error.message).toBe('The email was not sent: the server could not reach Resend.');
+  });
+
+  it('turns a non-JSON error into a 502 with the status', async () => {
+    const mailer = new ResendMailer(
+      're_123',
+      'A <a@example.com>',
+      async () => new Response('oops', { status: 500 }),
+    );
+    const error = await mailer
+      .send({ to: 'b@example.com', subject: 'S', html: 'H', text: 'T' })
+      .catch((e) => e);
+    expect(error.status).toBe(502);
+    expect(error.message).toBe('The email was not sent: Resend answered 500.');
+  });
+});
+
+describe('consent email', () => {
+  it('escapes what the borrower typed', () => {
+    const row = intakeRow(APPROVED_ID, 'APPROVED', {
+      propertyCity: '<script>alert(1)</script>',
+    } as Partial<IntakeRow>);
+    row.borrower.firstName = 'Pr<b>amit';
+    const email = buildConsentEmail(
+      row,
+      'b@example.com',
+      consentLink('http://localhost:3002', CASE_ID),
+    );
+
+    expect(email.html).not.toContain('<script>');
+    expect(email.html).not.toContain('Pr<b>amit');
+    expect(email.html).toContain('Pr&lt;b&gt;amit');
+    expect(email.html).toContain('&lt;script&gt;');
+  });
+
+  it('never says the mortgage is approved', () => {
+    const email = buildConsentEmail(
+      intakeRow(APPROVED_ID, 'APPROVED'),
+      'b@example.com',
+      'http://x/cases/1/consent',
+    );
+    expect(email.text.toLowerCase()).not.toContain('approved');
+    expect(email.html.toLowerCase()).not.toContain('approved');
+  });
+
+  it('words a refinance and a request with no place', () => {
+    const refinance = buildConsentEmail(
+      intakeRow(APPROVED_ID, 'APPROVED', { transactionType: 'refinance' } as Partial<IntakeRow>),
+      'b@example.com',
+      'http://x',
+    );
+    expect(refinance.text).toContain('refinancing your home in Burnaby, BC');
+
+    const unknown = buildConsentEmail(
+      intakeRow(APPROVED_ID, 'APPROVED', {
+        transactionType: null,
+        propertyCity: null,
+        propertyProvince: null,
+      } as Partial<IntakeRow>),
+      'b@example.com',
+      'http://x',
+    );
+    expect(unknown.text).toContain('Thanks for telling us about your mortgage request.');
+  });
+
+  it('keeps a trailing slash out of the link', () => {
+    const config = loadConfig({ ...testEnv, BORROWER_APP_URL: 'https://app.example.com/' });
+    expect(config.BORROWER_APP_URL).toBe('https://app.example.com');
+    expect(consentLink(config.BORROWER_APP_URL, 'c-1')).toBe(
+      'https://app.example.com/cases/c-1/consent',
+    );
+  });
+});

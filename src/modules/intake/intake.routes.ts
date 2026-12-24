@@ -10,6 +10,7 @@ export function intakeRoutes(controller: IntakeController) {
   router.get('/:intakeId', controller.getIntake);
   router.post('/:intakeId/reject', controller.rejectIntake);
   router.post('/:intakeId/approve', controller.approveIntake);
+  router.post('/:intakeId/email', controller.emailConsentLink);
 
   return router;
 }

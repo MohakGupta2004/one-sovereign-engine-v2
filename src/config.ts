@@ -19,6 +19,14 @@ const ConfigSchema = z.object({
   GCS_BUCKET: z.string().optional(),
   GCS_ACCESS_KEY_ID: z.string().optional(),
   GCS_SECRET_ACCESS_KEY: z.string().optional(),
+  // Email through Resend. Sending answers 503 until both are set; empty counts as unset.
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
+  // The borrower app: the links in emails open it.
+  BORROWER_APP_URL: z
+    .url()
+    .default('http://localhost:3002')
+    .transform((url) => url.replace(/\/+$/, '')),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

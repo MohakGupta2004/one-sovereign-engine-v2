@@ -2,6 +2,7 @@ import type { AiClient } from '../../src/ai/openai-client';
 import { createApp } from '../../src/app';
 import { loadConfig } from '../../src/config';
 import { createContainer } from '../../src/container';
+import type { Mailer } from '../../src/mail/mailer';
 import type { AuthRepository } from '../../src/modules/auth/auth.repository';
 import { signToken } from '../../src/modules/auth/token';
 import type { BorrowerRepository } from '../../src/modules/borrower/borrower.repository';
@@ -45,6 +46,7 @@ export function createTestApp(
     intake?: IntakeRepository;
     documents?: DocumentRepository;
     storage?: DocumentStorage;
+    mailer?: Mailer;
   } = {},
 ) {
   const extract = options.extract ?? new InMemoryExtractRepository();
@@ -63,6 +65,7 @@ export function createTestApp(
     intake: options.intake,
     documents,
     storage,
+    mailer: options.mailer,
   });
   return createApp(container);
 }
