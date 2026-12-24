@@ -57,7 +57,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
       costLtv: null,
       constructionBudget: [],
       builderProjects: [],
-      status: 'OLD',
+      status: 'OPEN',
       borrowerId: null,
     };
     this.cases.push(row);

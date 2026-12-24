@@ -428,38 +428,41 @@ All `/extract/*`, `/executive-summary/*` and `/intakes/*` routes need the **brok
 
 ### Borrower endpoints (borrower token)
 
-- `GET /borrower/conversations` → `[{ conversationId, title, caseId, createdAt, updatedAt }]`, newest first.
+- `GET /borrower/conversations` → `[{ conversationId, title, createdAt, updatedAt }]`, newest first.
 - `GET /borrower/conversations/:conversationId` → summary plus `messages` and `lead`. `404 conversation_not_found`.
 - `PUT /borrower/conversations/:conversationId` `{ title, messages[], lead | null }` → saves (creates or updates) and returns the summary.
-- `DELETE /borrower/conversations/:conversationId` → `204`. The case stays.
-- `POST /borrower/cases` `{ conversationId, caseName, transactionType?, dealType? }` → `201 { caseId, created: true }`,
-  or `200 { caseId, created: false }` when the conversation already has a case. New cases have `status: "NEW"`.
-- `PUT /borrower/cases/:caseId/intake` → send any of the intake facts (`null` = not known). Keys left out are not changed.
-  `404 case_not_found`, `409 intake_locked` once the broker has decided.
+- `DELETE /borrower/conversations/:conversationId` → `204`. Its request (and case) stays.
+- `POST /borrower/intakes` `{ conversationId, caseName }` → `201 { intakeId, created: true }`,
+  or `200 { intakeId, created: false }` when the conversation already has a request. **No case is made here**:
+  `caseName` is kept for the case a broker's approval makes.
+- `PUT /borrower/intakes/:intakeId` → send any of the intake facts (`null` = not known). Keys left out are not changed.
+  `404 intake_not_found`, `409 intake_locked` once the broker has decided.
 
 ### Intake endpoints (broker token)
 
-An intake is what the chatbot extracted for a case, plus `borrower` and `case: { caseId, caseName, status }`.
+An intake is a borrower's request: what the chatbot extracted, with `intakeId`, `caseName`, `borrower`, and
+`caseId` / `case: { caseId, caseName, status }`. Both are `null` until the request is approved, and stay `null` if it is rejected.
 
 - `GET /intakes?decision=PENDING|APPROVED|REJECTED` → list, newest first.
-- `GET /intakes/:caseId` → one intake. `404 intake_not_found`.
-- `POST /intakes/:caseId/reject` → decision `REJECTED`, case status `OLD`.
-- `POST /intakes/:caseId/approve` → `{ intake, applied: string[] }`. Decision `APPROVED`, case status `PROCESSING`.
-  Both return `409 intake_locked` if the intake was already decided.
+- `GET /intakes/:intakeId` → one intake. `404 intake_not_found`.
+- `POST /intakes/:intakeId/reject` → decision `REJECTED`. No case is made.
+- `POST /intakes/:intakeId/approve` → `{ intake, applied: string[] }`. Decision `APPROVED`, and the case is made
+  (status `OPEN`), its id in `intake.caseId`. Both return `409 intake_locked` if the intake was already decided.
 
 ### Case `status`
 
-`NEW` (created by the chatbot) · `OLD` (default, or rejected) · `PROCESSING` (approved). Can also be changed with `PATCH /extract/cases/:caseId`.
+`OPEN` (default: still being worked on) · `CLOSED` (the broker is done with it). Every case starts `OPEN`, whether made by
+the broker or by approving a request. Close or reopen it with `PATCH /extract/cases/:caseId` `{ status }`.
 
-### What approve fills
+### What approve makes
 
-Only empty values are filled; null intake values are skipped.
+A new case named `caseName`, for the borrower, with one applicant. Null intake values are skipped.
 
-- `case.transactionType` from the intake (always set), `case.dealType` (`LAND` if property type is land, else `HOUSE`).
-- `case.requestedLoanAmount` (purchase only, if empty) = property value − down payment − additional funds, when above 0.
-- An application named after `fullName` (or the borrower's name) when the case has none.
-- A property from city + province when the case has none: purchase fills `purchasePrice` and `depositGiven`,
-  refinance fills `valuation`. An existing property only gets its empty `purchasePrice`, `depositGiven`, or `valuation` (when `TBC`).
+- `case.transactionType` from the intake, `case.dealType` (`LAND` if property type is land, else `HOUSE`).
+- `case.requestedLoanAmount` (purchase only) = property value − down payment − additional funds, when above 0.
+- An application named after `fullName` (or the borrower's name).
+- A property from city + province, when the city is known: purchase fills `purchasePrice` and `depositGiven`,
+  refinance fills `valuation`.
 
 ---
 

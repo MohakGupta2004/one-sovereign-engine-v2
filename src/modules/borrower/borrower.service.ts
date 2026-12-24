@@ -1,19 +1,14 @@
 import type { Conversation, Prisma } from '../../generated/prisma/client';
-import { caseNotFound } from '../extract/extract.errors';
+import { intakeNotFound } from '../intake/intake.errors';
 import { toIntakeResponse } from '../intake/intake.service';
 import { conversationNotFound, intakeLocked } from './borrower.errors';
 import type { BorrowerRepository } from './borrower.repository';
-import type {
-  CreateBorrowerCaseData,
-  SaveConversationData,
-  SaveIntakeData,
-} from './borrower.schemas';
+import type { CreateIntakeData, SaveConversationData, SaveIntakeData } from './borrower.schemas';
 
 function toSummary(row: Conversation) {
   return {
     conversationId: row.conversationId,
     title: row.title,
-    caseId: row.caseId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -59,17 +54,18 @@ export class BorrowerService {
     await this.repository.deleteConversation(conversationId);
   }
 
-  async createCase(borrowerId: string, data: CreateBorrowerCaseData) {
+  // Sends the chat to the broker as a request. The case is only made if the broker approves it.
+  async createIntake(borrowerId: string, data: CreateIntakeData) {
     const existing = await this.repository.findConversation(data.conversationId);
     if (existing && existing.borrowerId !== borrowerId) throw conversationNotFound();
-    return this.repository.createCaseForConversation(borrowerId, data);
+    return this.repository.createIntakeForConversation(borrowerId, data);
   }
 
-  async saveIntake(borrowerId: string, caseId: string, data: SaveIntakeData) {
-    const intake = await this.repository.findOwnIntake(caseId, borrowerId);
-    if (!intake) throw caseNotFound();
+  async saveIntake(borrowerId: string, intakeId: string, data: SaveIntakeData) {
+    const intake = await this.repository.findOwnIntake(intakeId, borrowerId);
+    if (!intake) throw intakeNotFound();
     if (intake.decision !== 'PENDING') throw intakeLocked();
-    const updated = await this.repository.updateIntake(caseId, data);
+    const updated = await this.repository.updateIntake(intakeId, data);
     return toIntakeResponse(updated);
   }
 

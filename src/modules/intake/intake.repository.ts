@@ -1,5 +1,4 @@
 import type {
-  Application,
   Borrower,
   Case,
   CaseIntake,
@@ -7,14 +6,12 @@ import type {
   IntakeDecision,
   Prisma,
   PrismaClient,
-  Property,
   TransactionType,
 } from '../../generated/prisma/client';
 import { intakeLocked } from '../borrower/borrower.errors';
 
-export type IntakeRow = CaseIntake & { borrower: Borrower; case: Case };
-
-export type CaseForApproval = Case & { applications: Application[]; properties: Property[] };
+// case is null until a broker approves: only then is the case made.
+export type IntakeRow = CaseIntake & { borrower: Borrower; case: Case | null };
 
 export type NewPropertyData = {
   proposedAddress: string;
@@ -23,25 +20,22 @@ export type NewPropertyData = {
   valuation: string;
 };
 
-// What approving an intake writes into the executive summary tables.
+// What approving an intake writes: the new case and its executive summary rows.
 export type ApprovePlan = {
   caseData: {
     transactionType?: TransactionType;
     dealType?: DealType;
     requestedLoanAmount?: number;
   };
-  applicationName: string | null;
+  applicationName: string;
   newProperty: NewPropertyData | null;
-  propertyId: string | null;
-  propertyData: { purchasePrice?: number; depositGiven?: number; valuation?: string };
 };
 
 export type IntakeRepository = {
   list(decision?: IntakeDecision): Promise<IntakeRow[]>;
-  find(caseId: string): Promise<IntakeRow | null>;
-  findCaseForApproval(caseId: string): Promise<CaseForApproval | null>;
-  reject(caseId: string): Promise<IntakeRow>;
-  approve(caseId: string, plan: ApprovePlan): Promise<IntakeRow>;
+  find(intakeId: string): Promise<IntakeRow | null>;
+  reject(intakeId: string): Promise<IntakeRow>;
+  approve(intakeId: string, plan: ApprovePlan): Promise<IntakeRow>;
 };
 
 const withBorrowerAndCase = { borrower: true, case: true };
@@ -63,56 +57,52 @@ export class PrismaIntakeRepository implements IntakeRepository {
     });
   }
 
-  find(caseId: string) {
-    return this.prisma.caseIntake.findUnique({ where: { caseId }, include: withBorrowerAndCase });
+  find(intakeId: string) {
+    return this.prisma.caseIntake.findUnique({ where: { intakeId }, include: withBorrowerAndCase });
   }
 
-  findCaseForApproval(caseId: string) {
-    return this.prisma.case.findUnique({
-      where: { caseId },
-      include: { applications: true, properties: true },
+  // Only the request changes: a rejected request never gets a case.
+  async reject(intakeId: string) {
+    const claimed = await this.prisma.caseIntake.updateMany({
+      where: { intakeId, decision: 'PENDING' },
+      data: { decision: 'REJECTED', decidedAt: new Date() },
+    });
+    if (claimed.count === 0) throw intakeLocked();
+    return this.prisma.caseIntake.findUniqueOrThrow({
+      where: { intakeId },
+      include: withBorrowerAndCase,
     });
   }
 
-  reject(caseId: string) {
+  // One transaction, so the decision and the new case are saved together or not at all.
+  approve(intakeId: string, plan: ApprovePlan) {
     return this.prisma.$transaction(async (tx) => {
       const claimed = await tx.caseIntake.updateMany({
-        where: { caseId, decision: 'PENDING' },
-        data: { decision: 'REJECTED', decidedAt: new Date() },
-      });
-      if (claimed.count === 0) throw intakeLocked();
-
-      await tx.case.update({ where: { caseId }, data: { status: 'OLD' } });
-      return tx.caseIntake.findUniqueOrThrow({ where: { caseId }, include: withBorrowerAndCase });
-    });
-  }
-
-  // One transaction, so a half-filled executive summary can never be saved.
-  approve(caseId: string, plan: ApprovePlan) {
-    return this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.caseIntake.updateMany({
-        where: { caseId, decision: 'PENDING' },
+        where: { intakeId, decision: 'PENDING' },
         data: { decision: 'APPROVED', decidedAt: new Date() },
       });
       if (claimed.count === 0) throw intakeLocked();
 
-      await tx.case.update({
-        where: { caseId },
-        data: { ...plan.caseData, status: 'PROCESSING' },
+      const intake = await tx.caseIntake.findUniqueOrThrow({ where: { intakeId } });
+      const newCase = await tx.case.create({
+        data: {
+          ...plan.caseData,
+          caseName: intake.caseName,
+          noOfApplicant: 1,
+          borrowerId: intake.borrowerId,
+        },
       });
-      if (plan.applicationName) {
-        await tx.application.create({ data: { name: plan.applicationName, caseId } });
-      }
+      const caseId = newCase.caseId;
+
+      await tx.application.create({ data: { name: plan.applicationName, caseId } });
       if (plan.newProperty) {
         await tx.property.create({ data: { ...plan.newProperty, caseId } });
       }
-      if (plan.propertyId) {
-        await tx.property.update({
-          where: { propertyId: plan.propertyId },
-          data: plan.propertyData,
-        });
-      }
-      return tx.caseIntake.findUniqueOrThrow({ where: { caseId }, include: withBorrowerAndCase });
+      return tx.caseIntake.update({
+        where: { intakeId },
+        data: { caseId },
+        include: withBorrowerAndCase,
+      });
     });
   }
 }

@@ -7,9 +7,9 @@ export function intakeRoutes(controller: IntakeController) {
   const router = Router();
 
   router.get('/', controller.listIntakes);
-  router.get('/:caseId', controller.getIntake);
-  router.post('/:caseId/reject', controller.rejectIntake);
-  router.post('/:caseId/approve', controller.approveIntake);
+  router.get('/:intakeId', controller.getIntake);
+  router.post('/:intakeId/reject', controller.rejectIntake);
+  router.post('/:intakeId/approve', controller.approveIntake);
 
   return router;
 }

@@ -22,10 +22,10 @@ enum PurchaseType {
   ASSIGNMENT
 }
 
+// Whether the broker is still working on the case. Every case starts OPEN; the broker closes it.
 enum CaseStatus {
-  NEW
-  OLD
-  PROCESSING
+  OPEN
+  CLOSED
 }
 
 enum IntakeDecision {
@@ -46,7 +46,7 @@ model Case {
   requestedLoanAmount Decimal?        @map("requested_loan_amount") @db.Decimal(12, 2)
   // Total USD spent on AI calls for this case (all extraction APIs added together).
   aiCost              Decimal         @default(0) @map("ai_cost") @db.Decimal(12, 6)
-  status              CaseStatus      @default(OLD) @map("status")
+  status              CaseStatus      @default(OPEN) @map("status")
   borrowerId          String?         @map("borrower_id") @db.Uuid
 
   // Executive summary details. Percentages are stored as 65 = 65%.
@@ -70,7 +70,7 @@ model Case {
   applications Application[]
   properties   Property[]
   borrower     Borrower?      @relation(fields: [borrowerId], references: [borrowerId])
-  conversation Conversation?
+  // The chatbot request this case was made from (only when a broker approved one).
   intake       CaseIntake?
 
   documents        Document[]
@@ -200,20 +200,25 @@ model Conversation {
   title          String
   messages       Json     @default("[]")
   lead           Json?
-  caseId         String?  @unique @map("case_id") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  borrower Borrower @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
-  case     Case?    @relation(fields: [caseId], references: [caseId], onDelete: SetNull)
+  borrower Borrower    @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
+  intake   CaseIntake?
   @@map("conversation")
 }
 
-// What the chatbot extracted for a case. Every fact is nullable: null = not known.
+// A borrower's request from the chatbot: what it extracted, waiting for a broker's decision.
+// Every fact is nullable: null = not known.
 // Field names mirror LeadFacts in the chatbot (OneSovereignBorrowerInterface/lib/sova/lead.ts).
 model CaseIntake {
-  caseId     String @id @map("case_id") @db.Uuid
-  borrowerId String @map("borrower_id") @db.Uuid
+  intakeId       String  @id @default(uuid(7)) @map("intake_id") @db.Uuid
+  borrowerId     String  @map("borrower_id") @db.Uuid
+  conversationId String? @unique @map("conversation_id")
+  // The name the case gets when it is made.
+  caseName       String  @map("case_name")
+  // The case is only made when a broker approves. Null while pending, and stays null if rejected.
+  caseId         String? @unique @map("case_id") @db.Uuid
 
   situation             String?
   referralSource        String?  @map("referral_source")
@@ -250,8 +255,9 @@ model CaseIntake {
   createdAt DateTime       @default(now()) @map("created_at")
   updatedAt DateTime       @updatedAt @map("updated_at")
 
-  case     Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
-  borrower Borrower @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
+  case         Case?         @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [conversationId], onDelete: SetNull)
+  borrower     Borrower      @relation(fields: [borrowerId], references: [borrowerId], onDelete: Cascade)
   @@map("case_intake")
 }
 

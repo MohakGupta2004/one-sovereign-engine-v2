@@ -6,7 +6,7 @@ import {
   Prisma,
   type PrismaClient,
 } from '../../generated/prisma/client';
-import type { CreateBorrowerCaseData, SaveIntakeData } from './borrower.schemas';
+import type { CreateIntakeData, SaveIntakeData } from './borrower.schemas';
 
 export type SaveConversationInput = {
   title: string;
@@ -14,12 +14,12 @@ export type SaveConversationInput = {
   lead: Prisma.InputJsonValue | null;
 };
 
-export type NewCaseResult = {
-  caseId: string;
+export type NewIntakeResult = {
+  intakeId: string;
   created: boolean;
 };
 
-export type OwnIntakeRow = CaseIntake & { borrower: Borrower; case: Case };
+export type OwnIntakeRow = CaseIntake & { borrower: Borrower; case: Case | null };
 
 export type BorrowerRepository = {
   listConversations(borrowerId: string): Promise<Conversation[]>;
@@ -30,12 +30,9 @@ export type BorrowerRepository = {
     data: SaveConversationInput,
   ): Promise<Conversation>;
   deleteConversation(conversationId: string): Promise<void>;
-  createCaseForConversation(
-    borrowerId: string,
-    data: CreateBorrowerCaseData,
-  ): Promise<NewCaseResult>;
-  findOwnIntake(caseId: string, borrowerId: string): Promise<OwnIntakeRow | null>;
-  updateIntake(caseId: string, data: SaveIntakeData): Promise<OwnIntakeRow>;
+  createIntakeForConversation(borrowerId: string, data: CreateIntakeData): Promise<NewIntakeResult>;
+  findOwnIntake(intakeId: string, borrowerId: string): Promise<OwnIntakeRow | null>;
+  updateIntake(intakeId: string, data: SaveIntakeData): Promise<OwnIntakeRow>;
 };
 
 // Prisma needs Prisma.DbNull to store a database NULL in a Json column.
@@ -75,56 +72,46 @@ export class PrismaBorrowerRepository implements BorrowerRepository {
     await this.prisma.conversation.delete({ where: { conversationId } });
   }
 
-  // One transaction: the case, the link on the conversation and an empty intake.
-  createCaseForConversation(borrowerId: string, data: CreateBorrowerCaseData) {
+  // One transaction: the conversation (if new) and an empty request for it. No case is made here:
+  // that only happens when a broker approves the request.
+  createIntakeForConversation(borrowerId: string, data: CreateIntakeData) {
     return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.caseIntake.findUnique({
+        where: { conversationId: data.conversationId },
+      });
+      if (existing) return { intakeId: existing.intakeId, created: false };
+
       const conversation = await tx.conversation.findUnique({
         where: { conversationId: data.conversationId },
       });
-      if (conversation && conversation.caseId) {
-        return { caseId: conversation.caseId, created: false };
-      }
-
       if (!conversation) {
         await tx.conversation.create({
           data: { conversationId: data.conversationId, borrowerId, title: 'New chat' },
         });
       }
 
-      const newCase = await tx.case.create({
-        data: {
-          caseName: data.caseName,
-          noOfApplicant: 1,
-          status: 'NEW',
-          borrowerId,
-          transactionType: data.transactionType,
-          dealType: data.dealType,
-        },
+      const intake = await tx.caseIntake.create({
+        data: { borrowerId, conversationId: data.conversationId, caseName: data.caseName },
       });
-      await tx.conversation.update({
-        where: { conversationId: data.conversationId },
-        data: { caseId: newCase.caseId },
-      });
-      await tx.caseIntake.create({ data: { caseId: newCase.caseId, borrowerId } });
-      return { caseId: newCase.caseId, created: true };
+      return { intakeId: intake.intakeId, created: true };
     });
   }
 
-  findOwnIntake(caseId: string, borrowerId: string) {
+  findOwnIntake(intakeId: string, borrowerId: string) {
     return this.prisma.caseIntake.findFirst({
-      where: { caseId, borrowerId },
+      where: { intakeId, borrowerId },
       include: { borrower: true, case: true },
     });
   }
 
-  updateIntake(caseId: string, data: SaveIntakeData) {
+  updateIntake(intakeId: string, data: SaveIntakeData) {
     // The two list fields are Json columns, so they are fixed up here.
     const { mortgages, otherProperties, ...rest } = data;
     const update: Prisma.CaseIntakeUpdateInput = { ...rest };
     if (mortgages !== undefined) update.mortgages = toJsonField(mortgages);
     if (otherProperties !== undefined) update.otherProperties = toJsonField(otherProperties);
     return this.prisma.caseIntake.update({
-      where: { caseId },
+      where: { intakeId },
       data: update,
       include: { borrower: true, case: true },
     });

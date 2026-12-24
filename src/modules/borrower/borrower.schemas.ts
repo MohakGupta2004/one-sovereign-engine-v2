@@ -10,11 +10,10 @@ export const saveConversationSchema = z.object({
   lead: z.record(z.string(), z.any()).nullable(),
 });
 
-export const createBorrowerCaseSchema = z.object({
+// caseName is kept for the case a broker's approval makes; no case exists before that.
+export const createIntakeSchema = z.object({
   conversationId: z.string().min(1).max(64),
   caseName: z.string().min(1).max(200),
-  transactionType: z.enum(['PURCHASE', 'REFINANCE']).optional(),
-  dealType: z.enum(['LAND', 'HOUSE']).optional(),
 });
 
 const text = z.string().max(1000).nullable().optional();
@@ -57,7 +56,7 @@ export const saveIntakeSchema = z.object({
 });
 
 export type SaveConversationData = z.infer<typeof saveConversationSchema>;
-export type CreateBorrowerCaseData = z.infer<typeof createBorrowerCaseSchema>;
+export type CreateIntakeData = z.infer<typeof createIntakeSchema>;
 export type SaveIntakeData = z.infer<typeof saveIntakeSchema>;
 
 const idSchema = z.string().min(1).max(64);

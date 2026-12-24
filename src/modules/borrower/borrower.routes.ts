@@ -17,8 +17,9 @@ export function borrowerRoutes(
   router.put('/conversations/:conversationId', controller.saveConversation);
   router.delete('/conversations/:conversationId', controller.deleteConversation);
 
-  router.post('/cases', controller.createCase);
-  router.put('/cases/:caseId/intake', controller.saveIntake);
+  // A chat becomes a request for the broker. Only an approved request becomes a case.
+  router.post('/intakes', controller.createIntake);
+  router.put('/intakes/:intakeId', controller.saveIntake);
 
   router.get('/cases/:caseId/documents', documentController.listForBorrower);
   router.post('/cases/:caseId/documents', documentController.createForBorrower);

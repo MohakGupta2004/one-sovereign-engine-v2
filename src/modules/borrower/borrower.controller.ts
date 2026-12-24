@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { parseBody } from '../../http/parse-body';
 import { parseId } from '../extract/extract.schemas';
 import {
-  createBorrowerCaseSchema,
+  createIntakeSchema,
   parseConversationId,
   saveConversationSchema,
   saveIntakeSchema,
@@ -46,9 +46,9 @@ export class BorrowerController {
     res.status(204).end();
   };
 
-  createCase = async (req: Request, res: Response) => {
-    const body = parseBody(createBorrowerCaseSchema, req.body);
-    const result = await this.borrowerService.createCase(res.locals.userId, body);
+  createIntake = async (req: Request, res: Response) => {
+    const body = parseBody(createIntakeSchema, req.body);
+    const result = await this.borrowerService.createIntake(res.locals.userId, body);
     if (result.created) {
       res.status(201).json(result);
     } else {
@@ -57,9 +57,9 @@ export class BorrowerController {
   };
 
   saveIntake = async (req: Request, res: Response) => {
-    const caseId = parseId(req.params.caseId, 'caseId');
+    const intakeId = parseId(req.params.intakeId, 'intakeId');
     const body = parseBody(saveIntakeSchema, req.body);
-    const intake = await this.borrowerService.saveIntake(res.locals.userId, caseId, body);
+    const intake = await this.borrowerService.saveIntake(res.locals.userId, intakeId, body);
     res.json(intake);
   };
 }

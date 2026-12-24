@@ -24,20 +24,20 @@ export class IntakeController {
   };
 
   getIntake = async (req: Request, res: Response) => {
-    const caseId = parseId(req.params.caseId, 'caseId');
-    const row = await this.intakeService.get(caseId);
+    const intakeId = parseId(req.params.intakeId, 'intakeId');
+    const row = await this.intakeService.get(intakeId);
     res.json(row);
   };
 
   rejectIntake = async (req: Request, res: Response) => {
-    const caseId = parseId(req.params.caseId, 'caseId');
-    const row = await this.intakeService.reject(caseId);
+    const intakeId = parseId(req.params.intakeId, 'intakeId');
+    const row = await this.intakeService.reject(intakeId);
     res.json(row);
   };
 
   approveIntake = async (req: Request, res: Response) => {
-    const caseId = parseId(req.params.caseId, 'caseId');
-    const result = await this.intakeService.approve(caseId);
+    const intakeId = parseId(req.params.intakeId, 'intakeId');
+    const result = await this.intakeService.approve(intakeId);
     res.json(result);
   };
 }
