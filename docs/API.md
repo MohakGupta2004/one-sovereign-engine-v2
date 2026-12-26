@@ -526,7 +526,9 @@ never changed or deleted, and emails the borrower a copy. Signing needs email se
   - AI reading the document: `ai_request_rejected`, `ai_refused`, `ai_answer_incomplete`, `ai_answer_invalid`
   - Server: `file_not_loaded`, `server_restarted`, `unexpected_error`
   - Anything else is the code of the same error on the `/extract` routes (`applicant_count_mismatch`, `no_income_found`, `applicant_not_found`, ...).
-- `PUT /document-requests` `{ requests: [{ type, required }] }` → the saved list (no `CONSENT`, no duplicates).
+- `PUT /document-requests` `{ requests: [{ type, required }] }` → the saved list (no duplicates). Never `CONSENT`, `CREDIT_BUREAU` or
+  `APPRAISAL`: the broker gets the credit report (with the signed consent) and the appraisal and uploads them, so the borrower is
+  not asked for them.
 - `POST /documents`, `POST /documents/:documentId/complete`
 - `PATCH /documents/:documentId` `{ type }` → moves it. `DELETE /documents/:documentId` → `204`.
   `400 consent_locked` when the consent category is involved (deleting a consent is allowed; its signing record stays), `409 pipeline_running` while reading.

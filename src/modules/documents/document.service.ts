@@ -345,7 +345,7 @@ export class DocumentService {
     const completeBefore = hasAllRequired(requests, uploaded.slice(0, index));
     const completeNow = hasAllRequired(requests, uploaded.slice(0, index + 1));
     if (!completeBefore && completeNow) {
-      const ready = `All required documents are in for ${info.caseName}.`;
+      const ready = `All required documents are in for ${info.caseName}. Add the credit bureau and the appraisal next.`;
       await this.repository.createNotification(info.caseId, 'REQUIRED_DOCUMENTS_READY', ready);
     }
   }

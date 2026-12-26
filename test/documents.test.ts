@@ -373,13 +373,16 @@ describe('broker documents', () => {
     const context = await setup();
     const before = await getDocuments(context);
     expect(before.body.requestsSaved).toBe(false);
-    expect(before.body.requests).toHaveLength(8);
+    expect(before.body.requests).toHaveLength(6);
     expect(before.body.requests[0]).toEqual({ type: 'APPLICATION', required: true });
+    const asked = before.body.requests.map((item: { type: string }) => item.type);
+    expect(asked).not.toContain('CREDIT_BUREAU');
+    expect(asked).not.toContain('APPRAISAL');
     expect(before.body.steps).toHaveLength(7);
     expect(before.body.borrower.firstName).toBe('John');
 
     const path = `/api/v1/cases/${context.caseId}/document-requests`;
-    const requests = [{ type: 'APPRAISAL', required: true }];
+    const requests = [{ type: 'ANNUAL_INCOME', required: true }];
     const saved = await request(context.app)
       .put(path)
       .set('Authorization', brokerAuth())
@@ -393,13 +396,22 @@ describe('broker documents', () => {
       .set('Authorization', brokerAuth())
       .send({ requests: [{ type: 'CONSENT', required: true }] });
     expect(consent.status).toBe(400);
+
+    // The broker adds these themselves, so they cannot be asked of the borrower.
+    for (const type of ['CREDIT_BUREAU', 'APPRAISAL']) {
+      const refused = await request(context.app)
+        .put(path)
+        .set('Authorization', brokerAuth())
+        .send({ requests: [{ type, required: false }] });
+      expect(refused.status).toBe(400);
+    }
   });
 
   it('leaves the purchase contract out for a refinance', async () => {
     const context = await setup({ transactionType: 'REFINANCE' });
     const response = await getDocuments(context);
 
-    expect(response.body.requests).toHaveLength(8);
+    expect(response.body.requests).toHaveLength(6);
     expect(response.body.steps).toHaveLength(7);
     const run = await startPipeline(context, 'one', 'PURCHASE_CONTRACT');
     expect(run.body.error.code).toBe('type_not_extractable');

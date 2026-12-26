@@ -2,7 +2,7 @@ import type { DocumentType } from '../../generated/prisma/client';
 import { type Template, isConstructionTemplate, isRefinanceTemplate } from '../summary/template';
 
 export type ExtractableType = Exclude<DocumentType, 'CONSENT' | 'OTHER'>;
-export type RequestableType = Exclude<DocumentType, 'CONSENT'>;
+export type RequestableType = Exclude<DocumentType, 'CONSENT' | 'CREDIT_BUREAU' | 'APPRAISAL'>;
 
 export type RequestItem = { type: DocumentType; required: boolean };
 
@@ -21,12 +21,13 @@ export const DOCUMENT_TYPES = [
   'OTHER',
 ] as const;
 
+// What the borrower can be asked for. Not the credit bureau or the appraisal: the broker gets
+// those once the borrower's documents are in (the credit report with the signed consent, the
+// appraisal from the appraiser).
 export const REQUESTABLE_TYPES: RequestableType[] = [
   'APPLICATION',
-  'CREDIT_BUREAU',
   'ANNUAL_INCOME',
   'NET_WORTH',
-  'APPRAISAL',
   'PURCHASE_CONTRACT',
   'MORTGAGE_STATEMENT',
   'RENT_SCHEDULE',

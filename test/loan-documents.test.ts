@@ -200,8 +200,11 @@ describe('documents per loan type', () => {
   it('requests the new documents as optional, in order, before other', () => {
     const requests = defaultRequests('CONSTRUCTION_REFINANCE');
 
+    // The broker gets the credit bureau and the appraisal: the borrower is never asked for them.
     expect(requests.map((item) => item.type)).toEqual([
-      ...first,
+      'APPLICATION',
+      'ANNUAL_INCOME',
+      'NET_WORTH',
       'MORTGAGE_STATEMENT',
       'CONSTRUCTION_BUDGET',
       'BUILDER_BIO',
