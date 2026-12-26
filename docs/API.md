@@ -141,7 +141,7 @@ Money comes back as strings; numbers inside the lists stay numbers.
 
 `transactionType` + `isConstruction` give the **template**: `PURCHASE`, `REFINANCE`, `CONSTRUCTION` (construction purchase) or `CONSTRUCTION_REFINANCE`.
 
-Set `purchaseType` **before** uploading applications: it decides whether the AI reads assignor/assignee roles.
+Set `purchaseType` **before** reading the files. On an `ASSIGNMENT` the roles come from the assignment agreement, read with the contract (`POST /extract/cps`); an application form gives a role only when it states one.
 
 ### `GET /extract/cases/:caseId/ai-cost`
 
@@ -195,11 +195,10 @@ Common errors for every upload: `404 case_not_found`, `400 no_files`, `400 unsup
 ]
 ```
 
-| Error                          | When                                                           | UI                                          |
-| ------------------------------ | -------------------------------------------------------------- | ------------------------------------------- |
-| `409 applications_exist`       | Applicants already extracted                                   | Delete them first (DELETE each application) |
-| `422 applicant_count_mismatch` | Found ≠ `noOfApplicant`                                        | Check `noOfApplicant`, or the files         |
-| `422 assignment_roles_missing` | Assignment case without at least one assignor and one assignee | Check the files, or set `purchaseType`      |
+| Error                          | When                         | UI                                          |
+| ------------------------------ | ---------------------------- | ------------------------------------------- |
+| `409 applications_exist`       | Applicants already extracted | Delete them first (DELETE each application) |
+| `422 applicant_count_mismatch` | Found ≠ `noOfApplicant`      | Check `noOfApplicant`, or the files         |
 
 ### 2. `POST /extract/credit-scores`: credit bureau reports → `creditScore`
 
@@ -232,6 +231,7 @@ Common errors for every upload: `404 case_not_found`, `400 no_files`, `400 unsup
 - Sets each property's `purchasePrice` and `depositGiven` (sum of deposits), and the case's `completionDate` (earliest).
 - `201` → array of properties.
 - Also sets the case's `subjectRemovalDate`, and `companyName` when a company buys and the field is empty.
+- On an `ASSIGNMENT` case, reads the assignment agreement among the files: each applicant named as an assignor gets `assignmentRole: ASSIGNOR`, else one named as an assignee gets `ASSIGNEE`. Only an empty role is filled; a role already set is kept. Re-reading the applications keeps a role too.
 - Errors: `422 no_purchase_price_found`, `422 unknown_property`, `422 duplicate_property`, `422 invalid_deposit`, `422 invalid_completion_date`.
 
 ### 7. Documents that depend on the template

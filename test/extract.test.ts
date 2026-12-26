@@ -84,7 +84,11 @@ function fakeCpsAi(contracts: CpsContract[]) {
   const calls: string[] = [];
   const noDetails = { subject_removal_date: null, purchaser_company: null };
   const result = {
-    data: { contracts: contracts.map((contract) => ({ ...noDetails, ...contract })) },
+    data: {
+      contracts: contracts.map((contract) => ({ ...noDetails, ...contract })),
+      assignors: [],
+      assignees: [],
+    },
     usage: { input_tokens: 1000, output_tokens: 100 },
   };
   const methods = {
@@ -383,22 +387,19 @@ describe('extract applications', () => {
     expect(response.body[1].assignmentRole).toBe('ASSIGNEE');
   });
 
-  it('rejects an assignment with no assignor', async () => {
+  // The forms rarely say who assigns: the roles come from the assignment agreement (see extract cps).
+  it('saves the applicants of an assignment whose forms name no role', async () => {
     const app = createTestApp({
-      ai: fakeApplicantsAi([
-        { name: 'Jane Doe', role: 'ASSIGNEE' },
-        { name: 'Mark Lee', role: 'ASSIGNEE' },
-      ]),
+      ai: fakeApplicantsAi([{ name: 'Jane Doe' }, { name: 'Mark Lee' }]),
     });
     const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
 
     const response = await uploadApplications(app, caseId);
 
-    expect(response.status).toBe(422);
-    expect(response.body.error.code).toBe('assignment_roles_missing');
-
-    const list = await listApplications(app, caseId);
-    expect(list.body).toEqual([]);
+    expect(response.status).toBe(201);
+    expect(
+      response.body.map((applicant: { assignmentRole: string | null }) => applicant.assignmentRole),
+    ).toEqual([null, null]);
   });
 
   it('tells the model to skip spouses and partners', async () => {
@@ -587,6 +588,107 @@ describe('extract cps', () => {
       .get(`/api/v1/extract/cases/${caseId}`)
       .set('Authorization', brokerAuth());
     expect(caseResponse.body.completionDate.startsWith('2027-03-15')).toBe(true);
+  });
+
+  it('reads the assignor and the assignee from the assignment agreement', async () => {
+    // One fake for both readers: the applications read "documents", the contract reader the rest.
+    const result = {
+      data: {
+        documents: [
+          { primaryBorrowerName: 'John Smith', role: null },
+          { primaryBorrowerName: 'Jane Doe', role: null },
+        ],
+        contracts: [
+          {
+            property_number: 1,
+            purchase_price: 800000,
+            deposits: [],
+            completion_date: null,
+            subject_removal_date: null,
+            purchaser_company: null,
+          },
+        ],
+        assignors: ['John A. Smith'],
+        // The assignor is named among the new buyers too: he stays the assignor.
+        assignees: ['John Smith', 'Jane Doe'],
+      },
+      usage: { input_tokens: 1000, output_tokens: 100 },
+    };
+    const ai = {
+      parseText: async () => result,
+      parseImages: async () => result,
+      parseFile: async () => result,
+    } as unknown as AiClient;
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
+    await uploadApplications(app, caseId);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    const response = await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+    expect(response.status).toBe(201);
+
+    const list = await listApplications(app, caseId);
+    const roles = Object.fromEntries(
+      list.body.map((applicant: { name: string; assignmentRole: string | null }) => [
+        applicant.name,
+        applicant.assignmentRole,
+      ]),
+    );
+    expect(roles).toEqual({ 'John Smith': 'ASSIGNOR', 'Jane Doe': 'ASSIGNEE' });
+  });
+
+  it('keeps a role already set when the agreement says otherwise', async () => {
+    const result = {
+      data: {
+        documents: [
+          { primaryBorrowerName: 'John Smith', role: 'ASSIGNEE' },
+          { primaryBorrowerName: 'Jane Doe', role: null },
+        ],
+        contracts: [
+          {
+            property_number: 1,
+            purchase_price: 800000,
+            deposits: [],
+            completion_date: null,
+            subject_removal_date: null,
+            purchaser_company: null,
+          },
+        ],
+        assignors: ['John Smith'],
+        assignees: ['Jane Doe'],
+      },
+      usage: { input_tokens: 1000, output_tokens: 100 },
+    };
+    const ai = {
+      parseText: async () => result,
+      parseImages: async () => result,
+      parseFile: async () => result,
+    } as unknown as AiClient;
+    const propertyRepository = new InMemoryPropertyRepository();
+    const app = createTestApp({ ai, property: propertyRepository });
+    const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
+    await uploadApplications(app, caseId);
+    await seedProperty(propertyRepository, caseId, '123 Main Street');
+
+    const pdf = await createTextPdf(CPS_PDF_TEXT);
+    await request(app)
+      .post(`/api/v1/extract/cps?case_id=${caseId}`)
+      .set('Authorization', brokerAuth())
+      .attach('cps', pdf, { filename: 'cps.pdf', contentType: 'application/pdf' });
+
+    const list = await listApplications(app, caseId);
+    const roles = Object.fromEntries(
+      list.body.map((applicant: { name: string; assignmentRole: string | null }) => [
+        applicant.name,
+        applicant.assignmentRole,
+      ]),
+    );
+    expect(roles).toEqual({ 'John Smith': 'ASSIGNEE', 'Jane Doe': 'ASSIGNEE' });
   });
 
   it('saves the subject removal date and a company buyer', async () => {

@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { calculateCost } from '../../../ai/ai-cost';
 import type { AiClient, AiResult } from '../../../ai/openai-client';
 import { AppError } from '../../../errors/app-error';
-import type { Property } from '../../../generated/prisma/client';
+import type { Application, AssignmentRole, Property } from '../../../generated/prisma/client';
 import type { ExtractRepository } from '../extract.repository';
 import type { CaseUpdateData } from '../extract.schemas';
 import type { PropertyRepository } from '../property.repository';
+import { findApplicant } from './applicant-matcher';
 import {
   type UploadedDoc,
   addFirstPageToPdf,
@@ -37,6 +38,9 @@ Return one entry per property that has a contract:
 - completion_date: the Completion Date of the contract (the day the sale completes) in YYYY-MM-DD format. If an addendum, amendment or accepted counter-offer changes it, use the latest agreed date. Use null if no completion date is stated.
 - subject_removal_date: the date by which the buyer must remove their subjects (conditions), in YYYY-MM-DD format. Use the latest agreed date if it was extended. Use null if not stated.
 - purchaser_company: the buyer's legal name when the buyer is a company (Ltd., Inc., Corp., Holdings, limited partnership and so on). Use null when the buyers are people.
+Also return, once for all the files:
+- assignors: when the files include an assignment agreement (the original buyer assigns the contract to a new buyer), the full name of every assignor, the original buyer who assigns the contract, exactly as written. Empty list when there is no assignment agreement.
+- assignees: the full name of every assignee, the new buyer who takes the contract over, exactly as written. Empty list when there is no assignment agreement. A person can be both an assignor and an assignee: then list them in both.
 BC contracts print the Completion, Possession and Adjustment dates next to each other, plus offer, acceptance and subject-removal dates; never use any date except the Completion Date as completion_date.
 Form-style contracts print labels and filled-in values in separate places, so a value can be far from its label: match each value to its label before using it.
 Never use the MLS number, PID, postal code, licence or brokerage numbers, dates or any other reference number as a price or deposit.
@@ -53,9 +57,12 @@ const cpsSchema = z.object({
       purchaser_company: z.string().nullable(),
     }),
   ),
+  assignors: z.array(z.string()),
+  assignees: z.array(z.string()),
 });
 
-type CpsContract = z.infer<typeof cpsSchema>['contracts'][number];
+type CpsRead = z.infer<typeof cpsSchema>;
+type CpsContract = CpsRead['contracts'][number];
 
 type ReadDocumentResult = { texts: string[]; scannedLabels: string[]; pageCount: number };
 
@@ -121,6 +128,25 @@ function buildPrompt(properties: Property[], texts: string[], scannedLabels: str
     prompt += `\n\n${text}`;
   }
   return prompt;
+}
+
+// An assignor's role wins: someone who assigns the contract and is also named among those taking it
+// over is the assignor. Null when the agreement does not name them.
+function roleFromAgreement(
+  applicant: Application,
+  applicants: Application[],
+  assignors: string[],
+  assignees: string[],
+): AssignmentRole | null {
+  const named = (names: string[]) =>
+    names.some((name) =>
+      findApplicant(name, applicants).some(
+        (match) => match.applicationId === applicant.applicationId,
+      ),
+    );
+  if (named(assignors)) return 'ASSIGNOR';
+  if (named(assignees)) return 'ASSIGNEE';
+  return null;
 }
 
 // Check every contract before writing anything, so one bad contract saves nothing.
@@ -249,10 +275,10 @@ export class CpsExtractor implements Extractor<Property[]> {
 
     const read = await this.readDocuments(docs);
     const prompt = buildPrompt(properties, read.texts, read.scannedLabels);
-    const contracts = await this.readContracts(ai, caseId, prompt, read.merged, read.scannedLabels);
+    const result = await this.readContracts(ai, caseId, prompt, read.merged, read.scannedLabels);
 
     const { updates, completionDate, subjectRemovalDate, companyName } = buildUpdates(
-      contracts,
+      result.contracts,
       properties,
     );
     for (const update of updates) {
@@ -269,7 +295,25 @@ export class CpsExtractor implements Extractor<Property[]> {
     if (Object.keys(caseData).length > 0) {
       await this.extractRepository.updateCase(caseId, caseData);
     }
+    if (caseRow.purchaseType === 'ASSIGNMENT') {
+      await this.saveRoles(caseId, result.assignors, result.assignees);
+    }
     return this.propertyRepository.listByCase(caseId);
+  }
+
+  // On an assignment, who assigns the contract and who takes it over is in the assignment
+  // agreement, filed with the contract. It fills each applicant's role that is still empty: a role
+  // already read or set by the broker is kept.
+  private async saveRoles(caseId: string, assignors: string[], assignees: string[]) {
+    const applicants = await this.extractRepository.listApplications(caseId);
+    for (const applicant of applicants) {
+      if (applicant.assignmentRole !== null) continue;
+      const role = roleFromAgreement(applicant, applicants, assignors, assignees);
+      if (role !== null)
+        await this.extractRepository.updateApplication(applicant.applicationId, {
+          assignmentRole: role,
+        });
+    }
   }
 
   private async readDocuments(docs: UploadedDoc[]): Promise<ReadDocumentsResult> {
@@ -353,8 +397,8 @@ export class CpsExtractor implements Extractor<Property[]> {
     prompt: string,
     merged: PDFDocument,
     scannedLabels: string[],
-  ): Promise<CpsContract[]> {
-    let result: AiResult<z.infer<typeof cpsSchema>>;
+  ): Promise<CpsRead> {
+    let result: AiResult<CpsRead>;
 
     if (scannedLabels.length === 0) {
       result = await ai.parseText(MODEL, SYSTEM_PROMPT, prompt, cpsSchema);
@@ -371,6 +415,6 @@ export class CpsExtractor implements Extractor<Property[]> {
 
     // Save the cost first: the call is paid even if the result is rejected below.
     await this.extractRepository.addCaseCost(caseId, calculateCost(MODEL, result.usage));
-    return result.data.contracts;
+    return result.data;
   }
 }

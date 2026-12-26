@@ -25,7 +25,12 @@ export function planMerge(existing: Application[], people: NewApplication[]): Me
       continue;
     }
     const row = unmatched[index];
-    plan.keep.push({ applicationId: row.applicationId, assignmentRole: person.assignmentRole });
+    // A role read before (from the assignment agreement, or set by the broker) is kept when this
+    // read has none.
+    plan.keep.push({
+      applicationId: row.applicationId,
+      assignmentRole: person.assignmentRole ?? row.assignmentRole,
+    });
     unmatched.splice(index, 1);
   }
 

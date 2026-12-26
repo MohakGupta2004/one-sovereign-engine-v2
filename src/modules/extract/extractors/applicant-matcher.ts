@@ -57,7 +57,27 @@ function isWordSubsequence(targetWords: string[], nameWords: string[]): boolean 
   return targetIndex === targetWords.length;
 }
 
-// All applicants matching a name: exact, else same first and last word, else shortened name (first word and ordered subset).
+// A name's first (or last) word, and that word joined to the next (or previous) one when the name
+// has words to spare: "harman deep singh sidhu" gives "harman" and "harmandeep".
+function edgeForms(words: string[], side: 'first' | 'last'): string[] {
+  const [one, two] =
+    side === 'first' ? [words[0], words[1]] : [words[words.length - 1], words[words.length - 2]];
+  if (words.length < 3) return [one];
+  return [one, side === 'first' ? one + two : two + one];
+}
+
+// The same first and last names when one side writes a name as two words and the other as one, as
+// a hand-written "Harman Deep" against a typed "Harmandeep". Whole words only: "jo" is not "john".
+function sameJoinedEdges(a: string[], b: string[]): boolean {
+  const shared = (side: 'first' | 'last') => {
+    const other = edgeForms(b, side);
+    return edgeForms(a, side).some((form) => other.includes(form));
+  };
+  return shared('first') && shared('last');
+}
+
+// All applicants matching a name: exact, else same first and last word, else the same with a name
+// split or joined, else shortened name (first word and ordered subset).
 export function findApplicant(name: string, applicants: Application[]): Application[] {
   const target = normalizeName(name);
 
@@ -81,6 +101,16 @@ export function findApplicant(name: string, applicants: Application[]): Applicat
   if (partial.length > 0) return partial;
 
   const targetList = target.split(' ');
+  if (targetList.length >= MIN_SUBSET_WORDS) {
+    const joined: Application[] = [];
+    for (const applicant of applicants) {
+      const nameList = normalizeName(applicant.name).split(' ');
+      if (nameList.length >= MIN_SUBSET_WORDS && sameJoinedEdges(targetList, nameList))
+        joined.push(applicant);
+    }
+    if (joined.length > 0) return joined;
+  }
+
   if (targetList.length < MIN_SUBSET_WORDS) return [];
 
   const shortened: Application[] = [];

@@ -30,9 +30,11 @@ For each document, return the legal name of the primary borrower (the main appli
 Return one entry per document, in the same order as the documents.
 Ignore every other person: the spouse or partner, co-signers, references and employers. Never return their names.
 Do not invent names.`;
+// Application forms rarely say who assigns: that is in the assignment agreement, which the contract
+// reader takes the roles from (cps.extractor). A role is kept from a form only when it says so.
 const ASSIGNMENT_PROMPT = `${SYSTEM_PROMPT}
 This is an assignment of a purchase contract. The ASSIGNOR is the original buyer who assigns the contract; the ASSIGNEE is the new buyer who takes it over.
-Give every document's primary borrower a role.`;
+Give a role only when the document itself says that its primary borrower assigns the contract or takes it over. Otherwise use null. Never guess a role.`;
 
 // Only pages that mention one of these are read for the totals.
 const TOTALS_KEYWORDS = ['total assets', 'total liabilities'];
@@ -55,7 +57,10 @@ const individualSchema = z.object({
 });
 const assignmentSchema = z.object({
   documents: z.array(
-    z.object({ primaryBorrowerName: z.string(), role: z.enum(['ASSIGNOR', 'ASSIGNEE']) }),
+    z.object({
+      primaryBorrowerName: z.string(),
+      role: z.enum(['ASSIGNOR', 'ASSIGNEE']).nullable(),
+    }),
   ),
 });
 
@@ -78,24 +83,6 @@ function applicantCountMismatch(expected: number, found: number) {
     'applicant_count_mismatch',
     `Expected ${expected} applicants but found ${found} in the documents.`,
   );
-}
-
-// A null role counts as missing, so an assignment cannot save without both sides.
-function checkAssignmentRoles(people: NewApplication[]): void {
-  let hasAssignor = false;
-  let hasAssignee = false;
-  for (const person of people) {
-    if (person.assignmentRole === 'ASSIGNOR') hasAssignor = true;
-    if (person.assignmentRole === 'ASSIGNEE') hasAssignee = true;
-  }
-
-  if (!hasAssignor || !hasAssignee) {
-    throw new AppError(
-      422,
-      'assignment_roles_missing',
-      'An assignment needs at least one assignor and one assignee in the documents.',
-    );
-  }
 }
 
 // The text of the pages that mention a total. Scanned pages have no text and are skipped.
@@ -147,8 +134,6 @@ export class ApplicationExtractor implements Extractor<Application[]> {
       throw applicantCountMismatch(caseRow.noOfApplicant, people.length);
     }
 
-    if (caseRow.purchaseType === 'ASSIGNMENT') checkAssignmentRoles(people);
-
     await this.repository.createApplications(caseId, people);
     await this.readTotals(caseId, docs);
     return this.repository.listApplications(caseId);
@@ -168,8 +153,6 @@ export class ApplicationExtractor implements Extractor<Application[]> {
     if (!countFromDocuments && people.length !== caseRow.noOfApplicant) {
       throw applicantCountMismatch(caseRow.noOfApplicant, people.length);
     }
-
-    if (caseRow.purchaseType === 'ASSIGNMENT') checkAssignmentRoles(people);
 
     const result = await this.repository.mergeApplicants(caseId, people);
     if (countFromDocuments) {
@@ -257,7 +240,7 @@ export class ApplicationExtractor implements Extractor<Application[]> {
         const key = normalizeName(doc.primaryBorrowerName);
         if (seen.has(key)) continue;
         seen.add(key);
-        addPerson(people, doc.primaryBorrowerName, doc.role);
+        addPerson(people, doc.primaryBorrowerName, doc.role ?? null);
       }
       return people;
     }
