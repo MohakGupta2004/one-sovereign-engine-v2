@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib';
 import request from 'supertest';
 
 import type { Mailer, OutgoingEmail } from '../src/mail/mailer';
+import { buildDocumentsEmail } from '../src/modules/consent/consent-emails';
 import { CURRENT_FORM, requiredStatementIds, sha256 } from '../src/modules/consent/consent-form';
 import { evidenceOf, evidenceSha256 } from '../src/modules/consent/consent-record';
 import { nameMatches } from '../src/modules/consent/consent-signature';
@@ -32,6 +33,9 @@ function signaturePng(options: { blank?: boolean } = {}) {
   }
   return 'data:image/png;base64,' + canvas.toBuffer('image/png').toString('base64');
 }
+
+const RECEIPT_SUBJECT = 'Your signed consent form';
+const DOCUMENTS_SUBJECT = 'Next step: upload your documents';
 
 // Keeps every email it is given. failWhen makes chosen sends fail, as Resend can.
 class FakeMailer implements Mailer {
@@ -440,15 +444,62 @@ describe('emailed code', () => {
   });
 });
 
-describe('signed copy by email', () => {
+describe('notification email', () => {
+  const account = {
+    firstName: 'John',
+    lastName: 'Smith',
+    email: 'john@example.com',
+    phone: '+16045550100',
+  };
+  const moved = { ...account, notificationEmail: 'new@example.com' };
+
+  it('gets the code and the signed copy, while the account email stays the login', async () => {
+    const context = await setup();
+    context.consent.setSigner('test-borrower', moved);
+    const signed = await sign(context, await signBody(context));
+
+    expect(signed.status).toBe(201);
+    expect(signed.body.copy.sentTo).toBe('new@example.com');
+    expect(context.mailer.sent.map((email) => email.to)).toEqual([
+      'new@example.com',
+      'new@example.com',
+      'new@example.com',
+    ]);
+    const state = await getConsent(context);
+    expect(state.body.accountEmail).toBe('john@example.com');
+    expect(state.body.codeEmail).toBe('new@example.com');
+    const [record] = (await brokerRecords(context)).body.records;
+    expect(record.accountEmail).toBe('john@example.com');
+    expect(record.emailCheck.sentTo).toBe('new@example.com');
+    expect(record.verified).toBe(true);
+  });
+
+  it('refuses a code sent to the address before the change', async () => {
+    const context = await setup();
+    await sendCode(context);
+    const code = lastCode(context);
+    context.consent.setSigner('test-borrower', moved);
+
+    expect((await getConsent(context)).body.code).toBeNull();
+    const response = await sign(context, await signBody(context, { code }));
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('code_required');
+  });
+});
+
+describe('emails after signing', () => {
   it('emails the borrower the signed PDF, and keeps a note of it', async () => {
     const context = await setup();
     const signed = await sign(context, await signBody(context));
     expect(signed.body.copy.sentTo).toBe('john@example.com');
 
-    const email = context.mailer.sent.at(-1)!;
+    // The code, then the signed copy, then the list of documents.
+    expect(context.mailer.sent).toHaveLength(3);
+    const email = context.mailer.sent[1];
     expect(email.to).toBe('john@example.com');
-    expect(email.subject).toBe('Your signed consent form');
+    expect(email.subject).toBe(RECEIPT_SUBJECT);
+    expect(email.text).not.toContain('/documents');
+    expect(email.html).not.toContain('/documents');
     expect(email.text).toContain(signed.body.consentId);
     expect(email.text).toContain('If you did not sign this');
     const [attachment] = email.attachments ?? [];
@@ -464,7 +515,7 @@ describe('signed copy by email', () => {
   it('still signs when the copy cannot be emailed', async () => {
     const context = await setup();
     const body = await signBody(context);
-    context.mailer.failWhen = (email) => email.subject === 'Your signed consent form';
+    context.mailer.failWhen = (email) => email.subject === RECEIPT_SUBJECT;
     const signed = await sign(context, body);
 
     expect(signed.status).toBe(201);
@@ -472,6 +523,106 @@ describe('signed copy by email', () => {
     const [record] = (await brokerRecords(context)).body.records;
     expect(record.copies[0].messageId).toBeNull();
     expect(record.copies[0].error).toContain('Resend is down');
+    // The list of documents still goes out.
+    expect(context.mailer.sent.at(-1)!.subject).toBe(DOCUMENTS_SUBJECT);
+  });
+
+  it('then emails what to upload, with the link and no attachment', async () => {
+    const context = await setup();
+    await sign(context, await signBody(context));
+
+    const email = context.mailer.sent.at(-1)!;
+    const link = `http://localhost:3002/cases/${context.caseId}/documents`;
+    expect(email.to).toBe('john@example.com');
+    expect(email.subject).toBe(DOCUMENTS_SUBJECT);
+    expect(email.text).toContain(link);
+    expect(email.html).toContain(`href="${link}"`);
+    expect(email.text).toContain('Sign in with john@example.com');
+    expect(email.text).toContain('- Mortgage application (Required)');
+    expect(email.text).toContain('- T1 or Notice of Assessment (If you have it)');
+    expect(email.text).not.toContain('Credit report');
+    expect(email.text.toLowerCase()).not.toContain('approved');
+    expect(email.attachments).toBeUndefined();
+  });
+
+  it("asks for the broker's saved list, as the documents page does", async () => {
+    const context = await setup();
+    await context.documents.replaceRequests(context.caseId, [
+      { type: 'NET_WORTH', required: false },
+      { type: 'BUILDER_BIO', required: true },
+      { type: 'ANNUAL_INCOME', required: true },
+    ]);
+    await sign(context, await signBody(context));
+    const page = await request(context.app)
+      .get(`/api/v1/borrower/cases/${context.caseId}/documents`)
+      .set('Authorization', borrowerAuth());
+
+    // A builder's history is not used on this loan type, so neither asks for it.
+    expect(page.body.requests.map((item: { type: string }) => item.type)).toEqual([
+      'NET_WORTH',
+      'ANNUAL_INCOME',
+    ]);
+    const lines = context.mailer.sent
+      .at(-1)!
+      .text.split('\n')
+      .filter((line) => line.startsWith('- '));
+    expect(lines).toEqual([
+      '- T1 or Notice of Assessment (Required)',
+      '- Net worth statement (If you have it)',
+    ]);
+  });
+
+  it('still signs when the list of documents cannot be emailed', async () => {
+    const context = await setup();
+    const body = await signBody(context);
+    context.mailer.failWhen = (email) => email.subject === DOCUMENTS_SUBJECT;
+    const signed = await sign(context, body);
+
+    expect(signed.status).toBe(201);
+    expect(signed.body.copy.sentTo).toBe('john@example.com');
+    const [record] = (await brokerRecords(context)).body.records;
+    // Only the signed copy is evidence, so only it is recorded.
+    expect(record.copies).toHaveLength(1);
+  });
+
+  it('still signs and sends the copy when the list cannot be read', async () => {
+    const context = await setup();
+    const body = await signBody(context);
+    context.documents.listRequests = async () => {
+      throw new Error('database is down');
+    };
+    const signed = await sign(context, body);
+
+    expect(signed.status).toBe(201);
+    expect(context.mailer.sent.at(-1)!.subject).toBe(RECEIPT_SUBJECT);
+  });
+
+  it('escapes what goes into the list email, and works with an empty list', () => {
+    const email = buildDocumentsEmail({
+      to: 'b@example.com',
+      firstName: '<b>Jo',
+      caseName: '<script>x</script>',
+      documents: [{ label: 'A & <i>B</i>', required: true }],
+      documentsLink: 'http://x/cases/1/documents?a="b"',
+      accountEmail: '<u>@example.com',
+    });
+    expect(email.html).not.toContain('<script>');
+    expect(email.html).not.toContain('<b>Jo');
+    expect(email.html).not.toContain('<i>B');
+    expect(email.html).not.toContain('<u>@');
+    expect(email.html).not.toContain('a="b"');
+    expect(email.html).toContain('A &amp; &lt;i&gt;B&lt;/i&gt;');
+
+    const empty = buildDocumentsEmail({
+      to: 'b@example.com',
+      firstName: 'Jo',
+      caseName: 'Case',
+      documents: [],
+      documentsLink: 'http://x/cases/1/documents',
+      accountEmail: 'b@example.com',
+    });
+    expect(empty.text).not.toContain('Here is what');
+    expect(empty.text).toContain('http://x/cases/1/documents');
   });
 });
 

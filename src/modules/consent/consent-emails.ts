@@ -11,9 +11,10 @@ import {
 import type { OutgoingEmail } from '../../mail/mailer';
 
 /*
- * The two emails of signing: the one-time code that proves the signer can read the account's
- * inbox, and the signed PDF sent there afterwards. That copy is also the borrower's notice: if
- * someone else signed in their name, it reaches the real owner of the address.
+ * The three emails of signing, all to the borrower's notification address: the one-time code that
+ * proves the signer can read that inbox, then the signed PDF, then what to upload next, with the
+ * link to the documents page for a borrower who closed the tab. The signed copy is also the
+ * borrower's notice: if someone else signed in their name, it reaches the real owner of the address.
  */
 
 function greeting(firstName: string) {
@@ -34,7 +35,7 @@ ${lines.map((line, index) => paragraph(line, { color: MUTED, size: 12, top: inde
 }
 
 const NO_REPLY =
-  'This is an automated message, so replies are not read. To reach your broker, use Contact broker on your consent page.';
+  'This is an automated message, so replies are not read. To reach your broker, use Contact broker on your OneSovereign page.';
 
 export function buildCodeEmail(input: {
   to: string;
@@ -168,5 +169,96 @@ export function buildSignedCopyEmail(input: {
     html: emailSheet({ subject, preheader: `Signed on ${input.signedAtLocal}.`, headline, body }),
     text,
     attachments: [{ filename: input.filename, content: input.pdf }],
+  };
+}
+
+export function buildDocumentsEmail(input: {
+  to: string;
+  firstName: string;
+  caseName: string;
+  documents: { label: string; required: boolean }[];
+  documentsLink: string;
+  // The login email, which is not always the address this goes to.
+  accountEmail: string;
+}): OutgoingEmail {
+  const subject = 'Next step: upload your documents';
+  const headline = 'Upload your documents';
+  let intro = `The next step for ${input.caseName} is to send us your documents.`;
+  if (input.documents.length > 0) intro += ' Here is what we are asking for.';
+  const signIn = `Sign in with ${input.accountEmail}.`;
+  const later = 'You can come back to this link at any time to add more.';
+
+  const lines: string[] = [];
+  let rows = '';
+  for (const [index, document] of input.documents.entries()) {
+    const note = document.required ? 'Required' : 'If you have it';
+    lines.push(`- ${document.label} (${note})`);
+    const top = index === 0 ? 0 : 10;
+    rows += `
+                    <tr>
+                      <td valign="top" style="padding:${top}px 16px 0 0;font-family:${FONT};font-size:15px;line-height:22px;color:${INK};">${escapeHtml(document.label)}</td>
+                      <td valign="top" align="right" style="padding:${top}px 0 0 0;font-family:${FONT};font-size:13px;line-height:22px;color:${MUTED};white-space:nowrap;">${note}</td>
+                    </tr>`;
+  }
+  if (lines.length > 0) lines.push('');
+
+  const text = [
+    greeting(input.firstName),
+    '',
+    intro,
+    '',
+    ...lines,
+    'Upload your documents:',
+    input.documentsLink,
+    '',
+    signIn,
+    later,
+    '',
+    'The OneSovereign team',
+    '',
+    '---',
+    NO_REPLY,
+  ].join('\n');
+
+  let listTile = '';
+  if (rows) {
+    listTile = `
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${WARM}" style="margin-top:28px;background:${WARM};border-radius:16px;">
+                  <tr>
+                    <td style="padding:20px 24px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}
+                      </table>
+                    </td>
+                  </tr>
+                </table>`;
+  }
+
+  const safeLink = escapeHtml(input.documentsLink);
+  const uploadButton = `
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+                  <tr>
+                    <td bgcolor="#000000" style="background:#000000;border-radius:9999px;">
+                      <a href="${safeLink}" style="display:inline-block;padding:14px 28px;font-family:${FONT};font-size:16px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Upload your documents</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:12px 0 0 0;font-family:${FONT};font-size:12px;line-height:18px;word-break:break-all;"><a href="${safeLink}" style="color:${INK_2};">${safeLink}</a></p>`;
+
+  const body = [
+    paragraph(greeting(input.firstName), { color: INK }),
+    paragraph(intro, { top: 8 }),
+    listTile,
+    uploadButton,
+    paragraph(signIn, { color: MUTED, size: 14, top: 20 }),
+    paragraph(later, { color: MUTED, size: 14, top: 8 }),
+    paragraph('The OneSovereign team', { top: 40 }),
+    finePrint([NO_REPLY]),
+  ].join('\n');
+
+  return {
+    to: input.to,
+    subject,
+    html: emailSheet({ subject, preheader: 'What to send us next.', headline, body }),
+    text,
   };
 }

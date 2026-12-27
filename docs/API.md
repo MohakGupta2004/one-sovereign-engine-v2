@@ -78,6 +78,7 @@ Show `message` to the user. Branch on `code`. Status meanings:
 7. Upload CPS                 POST /extract/cps               (needs step 6; not for REFINANCE)
 8. Review / fix               GET/PATCH applications, financial-records, properties, cases
 9. Executive summary          GET /executive-summary/:caseId
+10. Purpose and exit          POST /executive-summary/:caseId/deal-story
 ```
 
 Steps 3-5 need step 2 (else `409 no_applicants`). Step 7 needs step 6 (else `409 no_properties`). Steps 3-6 can run in any order among themselves. Each upload makes paid AI calls and can take **10-60 s**, so show a spinner and disable re-submit.
@@ -106,7 +107,7 @@ Only `caseName` (string) and `noOfApplicant` (int ≥ 1) are required. `isConstr
 
 ### `GET /extract/cases`
 
-Array of cases.
+Array of cases, newest first.
 
 ### `GET /extract/cases/:caseId`
 
@@ -149,7 +150,7 @@ Set `purchaseType` **before** reading the files. On an `ASSIGNMENT` the roles co
 
 ### `DELETE /extract/cases/:caseId`
 
-`204`. Deletes the case and everything under it, including its stored documents. `409 pipeline_running` while the documents are being read.
+`204`. Deletes the case and everything under it, including its stored documents and pictures (the files are removed in the background, shortly after the `204`; signed consent records and their PDFs stay). `409 pipeline_running` while the documents are being read.
 
 ---
 
@@ -262,6 +263,10 @@ All edits are plain JSON. Use them when the AI got something wrong.
 | PATCH  | `/extract/applications/:applicationId` | any of `name`, `annualIncome` (number), `taxYear` (int), `creditScore` (300-900), `assignmentRole` (`ASSIGNOR`/`ASSIGNEE`/`null`), `totalAssets`, `totalLiabilities` (number ≥ 0 or null) |
 | DELETE | `/extract/applications/:applicationId` | `204`                                                                                                                                                                                     |
 
+`annualIncome`, `taxYear` and `creditScore` also accept `null`, which clears them.
+
+On an `ASSIGNMENT` case with two or more applicants, a PATCH that would give every applicant the same `assignmentRole` answers `409 assignment_needs_both_sides`. Several applicants may share a role. `null` is always accepted, so to swap roles clear one first. Reading documents is not checked.
+
 ### Financial records
 
 Shape:
@@ -358,6 +363,20 @@ PATCH also takes, each nullable: `asCompletedValue`, `landValue`, `monthlyRent` 
 - `properties[].age` is 0 on construction templates; `loanAmount` is filled for REFINANCE with a target LTV.
 - `assignmentRole`: show as a badge (Assignor / Assignee) on assignment cases. It does **not** change the combined math.
 
+### `POST /executive-summary/:caseId/deal-story`
+
+No body. Writes the blank ones of `purpose`, `useOfFunds` and `exitStrategy` with AI, from the stored case, the chat answers and the application, purchase contract and appraisal documents (first 20 pages of each). Text that exists is never overwritten. It waits for the AI (**10-60 s**).
+
+`200`:
+
+```json
+{ "case": { "...case fields..." }, "brokerNotes": ["Credit left out of the text: Alex Roe (584). Disclose it to the lender."] }
+```
+
+`brokerNotes` are for the broker only: show them, don't put them in the summary.
+
+Errors: `404 case_not_found`, `409 no_properties`, `409 pipeline_running`, `409 story_exists` (all three filled), `422 story_empty` (nothing to write from), `503 ai_unavailable`, and the usual AI errors.
+
 ---
 
 ## Prompt for an AI coding assistant
@@ -424,7 +443,11 @@ Tokens last 7 days. Missing or bad token → `401 unauthorized`. Wrong role → 
 | `POST /auth/broker/password` `{ currentPassword, newPassword }`                            | broker   | `204`                                                                                 |
 
 The first broker is created at server start from `BROKER_USERNAME` / `BROKER_DEFAULT_PASSWORD`.
-All `/extract/*`, `/executive-summary/*` and `/intakes/*` routes need the **broker** token.
+All `/extract/*`, `/executive-summary/*`, `/intakes/*` and `/email-changes/*` routes need the **broker** token.
+
+The `borrower` in the auth, intake and email change answers is `{ borrowerId, username, firstName, lastName, email, notificationEmail,
+phone, createdAt }`. `email` is the login email. `notificationEmail` is where emails really go: the login email until a
+broker accepts an email change.
 
 ### Borrower endpoints (borrower token)
 
@@ -437,6 +460,25 @@ All `/extract/*`, `/executive-summary/*` and `/intakes/*` routes need the **brok
   `caseName` is kept for the case a broker's approval makes.
 - `PUT /borrower/intakes/:intakeId` → send any of the intake facts (`null` = not known). Keys left out are not changed.
   `404 intake_not_found`, `409 intake_locked` once the broker has decided.
+- `POST /borrower/email-changes` `{ newEmail }` (trimmed and lowercased, at most 254 characters) →
+  `201 { emailChangeId, oldEmail, newEmail, decision, created: true }`. Asks the broker to send emails to another address;
+  nothing changes until they accept, the sign-in email never changes, and no case is made. The same address already
+  waiting → `200` with `created: false`. A different address replaces the waiting request with a new one.
+  `409 email_unchanged` when emails already go there, `400 invalid_body` for a bad address.
+
+### Email change endpoints (broker token)
+
+`EmailChange`: `{ emailChangeId, borrowerId, oldEmail, newEmail, decision: 'PENDING' | 'APPROVED' | 'REJECTED', decidedAt, createdAt, borrower }`
+(`decidedAt` is null while pending).
+
+- `GET /email-changes?decision=PENDING|APPROVED|REJECTED` → `EmailChange[]`, newest first.
+- `POST /email-changes/:emailChangeId/accept` → `{ emailChange, emails: [{ intakeId, caseName, sentTo, error }] }`. The
+  borrower's `notificationEmail` changes, and the consent link is emailed to it for every approved request whose case is
+  `OPEN`, one entry in `emails` each (`error` null = sent). A failed send does not undo the change; send it again with
+  `POST /intakes/:intakeId/email`.
+- `POST /email-changes/:emailChangeId/reject` → `EmailChange`. Nothing else changes.
+
+Both answer `404 email_change_not_found` (also for a request that was replaced) or `409 email_change_locked` once decided.
 
 ### Intake endpoints (broker token)
 
@@ -446,10 +488,13 @@ An intake is a borrower's request: what the chatbot extracted, with `intakeId`, 
 - `GET /intakes?decision=PENDING|APPROVED|REJECTED` → list, newest first.
 - `GET /intakes/:intakeId` → one intake. `404 intake_not_found`.
 - `POST /intakes/:intakeId/reject` → decision `REJECTED`. No case is made.
-- `POST /intakes/:intakeId/approve` → `{ intake, applied: string[] }`. Decision `APPROVED`, and the case is made
-  (status `OPEN`), its id in `intake.caseId`. Both return `409 intake_locked` if the intake was already decided.
+- `POST /intakes/:intakeId/approve` → `{ intake, applied: string[], emailError }`. Decision `APPROVED`, and the case is made
+  (status `OPEN`), its id in `intake.caseId`. The borrower is then emailed the consent link, as `POST .../email` does, and
+  `intake` holds the saved send. A failed send (or email not set up) does not undo the approval: `emailError` is a short
+  message and nothing is recorded as sent, else it is null. Rejecting sends nothing. Both return `409 intake_locked` if
+  the intake was already decided.
 - `POST /intakes/:intakeId/email` → `{ sentTo, sentAt, sentCount, link, emailId }`. Emails the borrower the link to sign
-  the consent and upload documents, at their account address. It can be sent again. Each send is saved on the intake:
+  the consent and upload documents, at their `notificationEmail`. Approving sends it once; this sends it again. Each send is saved on the intake:
   `consentEmailedAt` and `consentEmailedTo` (the last send) and `consentEmailCount` (`0` = never emailed), which list
   and detail both return. `409 no_case` before approval or after a rejection, `503 email_unavailable` without
   `RESEND_API_KEY` / `EMAIL_FROM`, `502 email_not_sent` when Resend refuses it. A failed send is not saved.
@@ -495,16 +540,19 @@ Errors in this order: `404 case_not_found`, `403 not_approved`, then for anythin
 ### Consent (borrower token, under `/borrower/cases/:caseId`)
 
 The borrower signs on the page: they tick each statement, type their name, draw or type a signature, and enter a code emailed
-to their account. The server makes the signed PDF (saved as the case's `CONSENT` document), keeps a signing record that is
-never changed or deleted, and emails the borrower a copy. Signing needs email set up (`RESEND_API_KEY`, `EMAIL_FROM`).
+to their `notificationEmail`. The server makes the signed PDF (saved as the case's `CONSENT` document), keeps a signing record that is
+never changed or deleted, and sends two emails to their `notificationEmail`: the signed copy with the PDF, then the documents to upload (the same list as
+`GET /documents`, required first) with a link to `BORROWER_APP_URL/cases/:caseId/documents`, so they can come back and upload.
+Either email failing stops neither the other nor the signing; only the signed copy is recorded in `copies`. Signing needs email set up (`RESEND_API_KEY`, `EMAIL_FROM`).
 
-- `GET /consent` → `{ caseId, caseName, form, accountName, accountEmail, code, signed, uploaded }`.
+- `GET /consent` → `{ caseId, caseName, form, accountName, accountEmail, codeEmail, code, signed, uploaded }`.
+  `accountEmail`: the login email. `codeEmail`: where the code, the signed copy and the list of documents are sent.
   `code`: `{ sentTo, sentAt, expiresAt, resendAt }` for a code already emailed that still works, else null.
   `form`: `{ version, title, intro, statements: [{ id, title, text }], electronicSignature: { id, title, text }, notes, sha256 }`.
   `signed`: `{ consentId, formVersion, signerName, signatureMethod, signedAt, timeZone, recordSha256, copy }` or null.
   `copy`: `{ sentTo, sentAt }`, the last time the signed PDF was emailed to the borrower, or null if it never was.
   `uploaded`: a `CaseDocument` when the consent was uploaded as a file before signing on the page existed, else null.
-- `POST /consent/code` → `201` `{ sentTo, sentAt, expiresAt, resendAt }`. Emails a six-digit code to the account's address; it
+- `POST /consent/code` → `201` `{ sentTo, sentAt, expiresAt, resendAt }`. Emails a six-digit code to `codeEmail`; it
   works once, for 10 minutes, and stops after 5 wrong tries. `429 code_too_soon` within a minute of the last code,
   `429 too_many_codes` after 5 in an hour, `409 consent_already_signed`, `503 email_unavailable`, `502 email_not_sent`.
 - `POST /consent` `{ formVersion, formSha256, accepted: [statementId], signerName, signatureMethod: 'DRAWN' | 'TYPED', signature, code, timeZone? }`
@@ -520,6 +568,8 @@ never changed or deleted, and emails the borrower a copy. Signing needs email se
 ### Broker token, under `/cases/:caseId`
 
 - `GET /documents` → `{ caseId, borrower, decision, consent, requests, requestsSaved, documents, steps, running }`.
+  `borrower` here is only `{ firstName, lastName, email, notificationEmail }` or null: `email` is the login email,
+  `notificationEmail` is where emails go.
   `steps`: `[{ type, status: 'RUNNING' | 'DONE' | 'FAILED' | null, error, errorCode, finishedAt, needsRun }]`.
   `error` and `errorCode` are null unless `status` is `FAILED` (`errorCode` is also null on failures saved before it existed). `error` is one sentence saying what happened; choose any fix advice by `errorCode`:
   - AI service: `ai_key_invalid`, `ai_quota_exceeded`, `ai_busy`, `ai_unreachable`, `ai_model_unavailable`
@@ -543,9 +593,37 @@ never changed or deleted, and emails the borrower a copy. Signing needs email se
   PDF to the borrower, oldest first (`messageId` null and `error` set when it failed).
 - `POST /pipeline` `{ mode: 'pending' | 'all' | 'one', type? }` → `202 { running: true }`. Poll `GET /documents` until `running` is false.
   Errors: `409 pipeline_running`, `409 nothing_to_run`, `400 type_not_extractable`.
+  A run that reads the appraisal also adds its pictures to the summary (see below; the notification says "N pictures added to the summary."; a failure here changes nothing else), and writes the blank purpose, use of funds and exit strategy, and says so in its notification.
+
+### Summary pictures (broker token, under `/cases/:caseId`)
+
+The pictures of the executive summary. They are found in the appraisal or uploaded by the broker.
+`Picture = { pictureId, source: 'APPRAISAL' | 'BROKER', caption: string | null, position: number | null, url }`.
+`position` is the order on the summary, from 1; null = not on the summary. `url` is a signed link, valid 10 minutes.
+
+Every success answer is `{ pictures: Picture[] }`, the full current list: the shown ones by position, then the rest oldest first.
+
+| Method | Path                   | Body / notes                                                                                                                                                                                                                    |
+| ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/pictures`            | the list. Empty when storage is not configured                                                                                                                                                                                  |
+| POST   | `/pictures`            | multipart, field `pictures`, 1-10 PNG or JPEG files of at most 20 MB each. `201`. Stored as JPEG, at most 2000 pixels on the longest side, upright. New ones go last on the summary; when 12 are shown they get `position` null |
+| PUT    | `/pictures/order`      | `{ pictureIds }`: exactly these are shown, in this order; all others get `position` null. At most 12, no duplicates                                                                                                             |
+| PATCH  | `/pictures/:pictureId` | `{ caption }`: a string of at most 200 characters or null; blank = null                                                                                                                                                         |
+| DELETE | `/pictures/:pictureId` | uploaded (`BROKER`) pictures only                                                                                                                                                                                               |
+| POST   | `/pictures/extract`    | reads the uploaded appraisals again. Can take up to a minute                                                                                                                                                                    |
+
+Reading the appraisal again never changes a picture that is already saved, or an uploaded one. New pictures are added
+after the shown ones, up to 12. Appraisal pictures that are no longer in the appraisal are deleted, unless a file or
+page could not be read.
+
+Errors: `404 case_not_found`, `404 picture_not_found`, `400 invalid_body`, `400 unsupported_file`, `400 no_files`,
+`400 upload_error` (more than 10 files or another field name), `413 file_too_large`, `409 too_many_pictures` (more than
+40 uploaded pictures on a case), `409 picture_from_appraisal`, `409 no_appraisal`, `409 pipeline_running`,
+`503 storage_unavailable`, `503 file_not_loaded`, `503 ai_unavailable`, and the usual AI errors.
 
 ### Notifications (broker token)
 
 - `GET /notifications` → `{ unread, items: [{ notificationId, caseId, caseName, kind, message, readAt, createdAt }] }` (newest 30).
-  `kind`: `CONSENT_UPLOADED | DOCUMENT_UPLOADED | REQUIRED_DOCUMENTS_READY | PIPELINE_FINISHED`.
+  `kind`: `CONSENT_UPLOADED | DOCUMENT_UPLOADED | REQUIRED_DOCUMENTS_READY | PIPELINE_FINISHED | EMAIL_CHANGE_REQUESTED`.
+  `caseId` and `caseName` are null for `EMAIL_CHANGE_REQUESTED`, which is not about a case.
 - `POST /notifications/read` → `204` (marks all read).

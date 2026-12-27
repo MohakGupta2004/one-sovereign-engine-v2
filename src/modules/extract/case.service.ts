@@ -1,4 +1,5 @@
 import type { DocumentService } from '../documents/document.service';
+import type { PictureService } from '../pictures/picture.service';
 import { caseNotFound } from './extract.errors';
 import type { ExtractRepository } from './extract.repository';
 import type { CaseUpdateData, CreateCaseData } from './extract.schemas';
@@ -6,10 +7,16 @@ import type { CaseUpdateData, CreateCaseData } from './extract.schemas';
 export class CaseService {
   private repository: ExtractRepository;
   private documentService: DocumentService;
+  private pictureService: PictureService;
 
-  constructor(repository: ExtractRepository, documentService: DocumentService) {
+  constructor(
+    repository: ExtractRepository,
+    documentService: DocumentService,
+    pictureService: PictureService,
+  ) {
     this.repository = repository;
     this.documentService = documentService;
+    this.pictureService = pictureService;
   }
 
   createCase(data: CreateCaseData) {
@@ -45,7 +52,8 @@ export class CaseService {
 
     // Read the object names before the rows that hold them are gone.
     const objectIds = await this.documentService.listObjectIds(caseId);
+    objectIds.push(...(await this.pictureService.listObjectIds(caseId)));
     await this.repository.deleteCase(caseId);
-    await this.documentService.deleteObjects(objectIds);
+    this.documentService.deleteObjectsInBackground(objectIds);
   }
 }

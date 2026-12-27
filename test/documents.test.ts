@@ -7,6 +7,7 @@ import type { AiClient } from '../src/ai/openai-client';
 import { createApp } from '../src/app';
 import { createContainer } from '../src/container';
 import type { TransactionType } from '../src/generated/prisma/client';
+import { STORY_FACTS_PROMPT, STORY_PROMPT } from '../src/modules/summary/deal-story-prompt';
 import {
   InMemoryDocumentRepository,
   InMemoryDocumentStorage,
@@ -38,6 +39,8 @@ function createFakeAi() {
     income: 90000,
     incomeError: null as Error | null,
     calls: [] as string[],
+    // Calls that write the deal story after an appraisal.
+    storyCalls: [] as string[],
     // While set, the applications call waits for it.
     gate: null as Promise<void> | null,
   };
@@ -48,6 +51,30 @@ function createFakeAi() {
     if (answers.gate) await answers.gate;
     const documents = answers.applicants.map((name) => ({ primaryBorrowerName: name }));
     return { data: { documents }, usage };
+  };
+
+  // An empty story, so nothing is written and the run ends as it would without one.
+  const writeStory = async (system: string) => {
+    answers.storyCalls.push(system);
+    if (system === STORY_PROMPT) {
+      const data = {
+        purpose_property: '',
+        purpose_people: '',
+        use_of_funds: '',
+        exit_strategy: '',
+      };
+      return { data, usage };
+    }
+    const data = {
+      property_use: 'unknown',
+      people: [],
+      stated_household_income: null,
+      property_facts: [],
+      deal_facts: [],
+      stated_exit: null,
+      broker_notes: [],
+    };
+    return { data, usage };
   };
 
   const readFile = async (filename: string) => {
@@ -89,9 +116,19 @@ function createFakeAi() {
   };
 
   const methods = {
-    parseText: readApplications,
-    parseFile: async (model: string, system: string, prompt: string, file: { filename: string }) =>
-      readFile(file.filename),
+    parseText: async (model: string, system: string) => {
+      if (system === STORY_FACTS_PROMPT || system === STORY_PROMPT) return writeStory(system);
+      return readApplications();
+    },
+    parseFile: async (
+      model: string,
+      system: string,
+      prompt: string,
+      file: { filename: string },
+    ) => {
+      if (file.filename === 'deal-story.pdf') return writeStory(system);
+      return readFile(file.filename);
+    },
   };
   return { ai: methods as unknown as AiClient, answers };
 }
@@ -380,6 +417,7 @@ describe('broker documents', () => {
     expect(asked).not.toContain('APPRAISAL');
     expect(before.body.steps).toHaveLength(7);
     expect(before.body.borrower.firstName).toBe('John');
+    expect(before.body.borrower.notificationEmail).toBe('john@example.com');
 
     const path = `/api/v1/cases/${context.caseId}/document-requests`;
     const requests = [{ type: 'ANNUAL_INCOME', required: true }];
@@ -647,6 +685,32 @@ describe('pipeline', () => {
       .delete(`/api/v1/extract/cases/${context.caseId}`)
       .set('Authorization', brokerAuth())
       .expect(204);
+    expect(context.storage.count()).toBe(0);
+  });
+});
+
+describe('deleting a case', () => {
+  it('answers before the stored files are deleted, then deletes them', async () => {
+    const context = await setup();
+    await upload(context, 'broker', 'OTHER');
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const deleteNow = context.storage.delete.bind(context.storage);
+    context.storage.delete = async (objectId: string) => {
+      await gate;
+      await deleteNow(objectId);
+    };
+
+    await request(context.app)
+      .delete(`/api/v1/extract/cases/${context.caseId}`)
+      .set('Authorization', brokerAuth())
+      .expect(204);
+    expect(context.storage.count()).toBe(1);
+
+    release();
+    await Bun.sleep(0);
     expect(context.storage.count()).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  CaseIntake,
   Document,
   DocumentType,
   IntakeDecision,
@@ -9,6 +10,7 @@ import type {
   TransactionType,
   UploadedBy,
 } from '../../generated/prisma/client';
+import { notificationEmailOf } from '../borrower/notification-email';
 import type { RequestItem } from './document-types';
 
 // A case with what the document rules need to know about its borrower.
@@ -18,7 +20,13 @@ export type CaseInfo = {
   transactionType: TransactionType;
   isConstruction: boolean;
   borrowerId: string | null;
-  borrower: { firstName: string; lastName: string; email: string } | null;
+  // email is the login email; our emails go to notificationEmail.
+  borrower: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    notificationEmail: string;
+  } | null;
   decision: IntakeDecision | null;
 };
 
@@ -33,11 +41,14 @@ export type NewDocument = {
   uploadedBy: UploadedBy;
 };
 
-export type NotificationRow = Notification & { caseName: string };
+// caseName is null, like caseId, when the notification is not about a case.
+export type NotificationRow = Notification & { caseName: string | null };
 
 // Services depend on this type, so tests can pass an in-memory fake.
 export type DocumentRepository = {
   findCaseInfo(caseId: string): Promise<CaseInfo | null>;
+  // What the borrower told the chatbot. Null for a case the broker made.
+  findIntake(caseId: string): Promise<CaseIntake | null>;
 
   createDocument(data: NewDocument): Promise<void>;
   findDocument(caseId: string, documentId: string): Promise<Document | null>;
@@ -80,7 +91,8 @@ export class PrismaDocumentRepository implements DocumentRepository {
     let borrower = null;
     if (row.borrower) {
       const { firstName, lastName, email } = row.borrower;
-      borrower = { firstName, lastName, email };
+      const notificationEmail = notificationEmailOf(row.borrower);
+      borrower = { firstName, lastName, email, notificationEmail };
     }
     let decision = null;
     if (row.intake) decision = row.intake.decision;
@@ -94,6 +106,10 @@ export class PrismaDocumentRepository implements DocumentRepository {
       borrower,
       decision,
     };
+  }
+
+  findIntake(caseId: string) {
+    return this.prisma.caseIntake.findUnique({ where: { caseId } });
   }
 
   async createDocument(data: NewDocument) {
@@ -185,7 +201,9 @@ export class PrismaDocumentRepository implements DocumentRepository {
     const result: NotificationRow[] = [];
     for (const row of rows) {
       const { case: caseRow, ...notification } = row;
-      result.push({ ...notification, caseName: caseRow.caseName });
+      let caseName = null;
+      if (caseRow) caseName = caseRow.caseName;
+      result.push({ ...notification, caseName });
     }
     return result;
   }

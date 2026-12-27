@@ -16,10 +16,11 @@ const server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT }, 'server started');
 });
 
-// Finish in-flight requests, then close the database pool.
+// Finish in-flight requests and file deletes, then close the database pool.
 function shutdown(signal: string) {
   logger.info({ signal }, 'shutting down');
   server.close(async () => {
+    await container.documentService.waitForCleanups();
     await container.prisma.$disconnect();
     process.exit(0);
   });

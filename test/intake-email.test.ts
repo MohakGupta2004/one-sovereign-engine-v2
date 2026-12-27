@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import request from 'supertest';
 
 import { loadConfig } from '../src/config';
+import { AppError } from '../src/errors/app-error';
 import type { Mailer, OutgoingEmail } from '../src/mail/mailer';
 import { ResendMailer } from '../src/mail/mailer';
 import { buildConsentEmail, consentLink } from '../src/modules/intake/consent-email';
@@ -33,6 +34,11 @@ function intakeRow(
     transactionType: 'purchase',
     propertyCity: 'Burnaby',
     propertyProvince: 'BC',
+    propertyType: null,
+    propertyValue: null,
+    downPayment: null,
+    additionalFunds: null,
+    fullName: null,
     email: 'typed-in-chat@example.com',
     borrower: {
       borrowerId: 'b-1',
@@ -67,11 +73,24 @@ function repositoryWith(source: IntakeRow[]): IntakeRepository {
       row.consentEmailCount += 1;
       return row;
     },
-    reject: async () => {
-      throw new Error('not used');
+    reject: async (intakeId) => {
+      const row = rows.find((item) => item.intakeId === intakeId);
+      if (!row) throw new Error('no such intake');
+      row.decision = 'REJECTED';
+      return row;
     },
-    approve: async () => {
-      throw new Error('not used');
+    approve: async (intakeId) => {
+      const row = rows.find((item) => item.intakeId === intakeId);
+      if (!row) throw new Error('no such intake');
+      row.decision = 'APPROVED';
+      row.caseId = CASE_ID;
+      row.case = {
+        caseId: CASE_ID,
+        caseName: 'Pramit Manna - Burnaby',
+        status: 'OPEN',
+      } as IntakeRow['case'];
+      // A copy, as the database would give: it does not change when the send is saved later.
+      return { ...row };
     },
   };
 }
@@ -272,6 +291,95 @@ describe('POST /api/v1/intakes/:intakeId/email', () => {
       .post(`/api/v1/intakes/${APPROVED_ID}/email`)
       .set('Authorization', borrowerAuth());
     expect(borrower.status).toBe(403);
+    expect(mailer.sent).toHaveLength(0);
+  });
+});
+
+describe('approving and rejecting a request', () => {
+  // A pending request whose updates go somewhere other than the login address.
+  function pendingRows() {
+    const row = intakeRow(PENDING_ID, 'PENDING');
+    row.borrower = { ...row.borrower, notificationEmail: 'updates@example.com' };
+    return [row];
+  }
+
+  function approve(app: ReturnType<typeof createTestApp>) {
+    return request(app)
+      .post(`/api/v1/intakes/${PENDING_ID}/approve`)
+      .set('Authorization', brokerAuth());
+  }
+
+  it('emails the consent link once, and answers with the saved send', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(pendingRows()), mailer });
+
+    const res = await approve(app);
+
+    expect(res.status).toBe(200);
+    expect(res.body.emailError).toBeNull();
+    expect(res.body.intake).toMatchObject({
+      decision: 'APPROVED',
+      consentEmailedTo: 'updates@example.com',
+      consentEmailCount: 1,
+    });
+    expect(Number.isNaN(Date.parse(res.body.intake.consentEmailedAt))).toBe(false);
+    expect(mailer.sent).toHaveLength(1);
+    expect(mailer.sent[0].to).toBe('updates@example.com');
+    expect(mailer.sent[0].text).toContain(`/cases/${CASE_ID}/consent`);
+  });
+
+  it('still approves when the email fails, and records nothing as sent', async () => {
+    const mailer = new FakeMailer();
+    mailer.fail = new Error('Resend is down');
+    const app = createTestApp({ intake: repositoryWith(pendingRows()), mailer });
+
+    const res = await approve(app);
+
+    expect(res.status).toBe(200);
+    expect(res.body.emailError).toBe('The email could not be sent.');
+    expect(res.body.intake).toMatchObject({
+      decision: 'APPROVED',
+      consentEmailedAt: null,
+      consentEmailedTo: null,
+      consentEmailCount: 0,
+    });
+  });
+
+  it('passes on why Resend refused the email', async () => {
+    const mailer = new FakeMailer();
+    mailer.fail = new AppError(
+      502,
+      'email_not_sent',
+      'The email was not sent: Domain not verified.',
+    );
+    const app = createTestApp({ intake: repositoryWith(pendingRows()), mailer });
+
+    const res = await approve(app);
+
+    expect(res.status).toBe(200);
+    expect(res.body.emailError).toBe('The email was not sent: Domain not verified.');
+  });
+
+  it('still approves when email is not set up', async () => {
+    const app = createTestApp({ intake: repositoryWith(pendingRows()) });
+
+    const res = await approve(app);
+
+    expect(res.status).toBe(200);
+    expect(res.body.emailError).toContain('not set up');
+    expect(res.body.intake).toMatchObject({ decision: 'APPROVED', consentEmailCount: 0 });
+  });
+
+  it('sends nothing on rejection', async () => {
+    const mailer = new FakeMailer();
+    const app = createTestApp({ intake: repositoryWith(pendingRows()), mailer });
+
+    const res = await request(app)
+      .post(`/api/v1/intakes/${PENDING_ID}/reject`)
+      .set('Authorization', brokerAuth());
+
+    expect(res.status).toBe(200);
+    expect(res.body.decision).toBe('REJECTED');
     expect(mailer.sent).toHaveLength(0);
   });
 });

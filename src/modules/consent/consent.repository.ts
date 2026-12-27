@@ -9,7 +9,13 @@ import type { ConsentForm } from './consent-form';
 import { codeRequired } from './consent.errors';
 
 // The account the borrower is signed in to, as it is when they sign.
-export type Signer = { firstName: string; lastName: string; email: string; phone: string };
+export type Signer = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  notificationEmail: string | null;
+  phone: string;
+};
 
 export type NewConsentRecord = {
   consentId: string;
@@ -85,7 +91,13 @@ export class PrismaConsentRepository implements ConsentRepository {
   async findSigner(borrowerId: string) {
     const row = await this.prisma.borrower.findUnique({ where: { borrowerId } });
     if (!row) return null;
-    return { firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone };
+    return {
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      notificationEmail: row.notificationEmail,
+      phone: row.phone,
+    };
   }
 
   async createCode(code: NewConsentCode) {

@@ -4,7 +4,7 @@ import { AppError } from '../../errors/app-error';
 import { parseId } from '../extract/extract.schemas';
 import type { IntakeService } from './intake.service';
 
-function parseDecision(value: unknown) {
+export function parseDecision(value: unknown) {
   if (value === undefined) return undefined;
   if (value === 'PENDING' || value === 'APPROVED' || value === 'REJECTED') return value;
   throw new AppError(400, 'invalid_query', 'decision must be PENDING, APPROVED or REJECTED.');

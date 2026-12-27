@@ -34,7 +34,7 @@ export function isImage(doc: UploadedDoc): boolean {
 }
 
 // Text of one page of a PDF. Empty string when the page has no text layer.
-async function getPageText(page: PDFPageProxy): Promise<string> {
+export async function getPageText(page: PDFPageProxy): Promise<string> {
   const content = await page.getTextContent();
 
   let text = '';

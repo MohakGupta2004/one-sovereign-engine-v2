@@ -6,11 +6,15 @@ import type {
   PrismaClient,
 } from '../../generated/prisma/client';
 import { planMerge } from './applicant-merge';
+import { caseNotFound } from './extract.errors';
 import type { ApplicationUpdateData, CaseUpdateData, CreateCaseData } from './extract.schemas';
 
 export type CreditScoreUpdate = { applicationId: string; creditScore: number };
 
 export type AnnualIncomeUpdate = { applicationId: string; annualIncome: number; taxYear: number };
+
+// The texts of the summary that the AI writes. An empty text is not saved.
+export type DealStory = { purpose: string; useOfFunds: string; exitStrategy: string };
 
 export type NewApplication = { name: string; assignmentRole: AssignmentRole | null };
 
@@ -33,6 +37,8 @@ export type ExtractRepository = {
   updateCreditScores(updates: CreditScoreUpdate[]): Promise<void>;
   updateAnnualIncomes(updates: AnnualIncomeUpdate[]): Promise<Application[]>;
   addCaseCost(caseId: string, cost: number): Promise<void>;
+  // Fills only the fields that are still blank, and returns the case.
+  fillDealStory(caseId: string, story: DealStory): Promise<Case>;
   mergeApplicants(caseId: string, people: NewApplication[]): Promise<MergeResult>;
 };
 
@@ -56,8 +62,9 @@ export class PrismaExtractRepository implements ExtractRepository {
     });
   }
 
+  // Newest first: case ids are UUIDv7, so they sort by creation time.
   listCases() {
-    return this.prisma.case.findMany();
+    return this.prisma.case.findMany({ orderBy: { caseId: 'desc' } });
   }
 
   findCase(caseId: string) {
@@ -171,6 +178,33 @@ export class PrismaExtractRepository implements ExtractRepository {
       );
     }
     return this.prisma.$transaction(operations);
+  }
+
+  // The blank check is part of each update, so text the broker typed meanwhile is kept.
+  async fillDealStory(caseId: string, story: DealStory) {
+    const { purpose, useOfFunds, exitStrategy } = story;
+    if (purpose) {
+      await this.prisma.case.updateMany({
+        where: { caseId, OR: [{ purpose: null }, { purpose: '' }] },
+        data: { purpose },
+      });
+    }
+    if (useOfFunds) {
+      await this.prisma.case.updateMany({
+        where: { caseId, OR: [{ useOfFunds: null }, { useOfFunds: '' }] },
+        data: { useOfFunds },
+      });
+    }
+    if (exitStrategy) {
+      await this.prisma.case.updateMany({
+        where: { caseId, OR: [{ exitStrategy: null }, { exitStrategy: '' }] },
+        data: { exitStrategy },
+      });
+    }
+
+    const caseRow = await this.findCase(caseId);
+    if (!caseRow) throw caseNotFound();
+    return caseRow;
   }
 
   // increment is atomic, so parallel API calls on one case don't lose cost.

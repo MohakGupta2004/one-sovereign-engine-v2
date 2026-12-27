@@ -10,10 +10,14 @@ import type { Logger } from '../../logger';
 import { emailUnavailable } from '../../mail/mail.errors';
 import type { Mailer } from '../../mail/mailer';
 import type { DocumentStorage } from '../../storage/document-storage';
+import { notificationEmailOf } from '../borrower/notification-email';
+import { BORROWER_DOCUMENT_LABELS } from '../documents/document-types';
+import { currentRequests } from '../documents/document.service';
 import { notApproved, storageUnavailable } from '../documents/documents.errors';
-import type { DocumentRepository } from '../documents/documents.repository';
+import type { CaseInfo, DocumentRepository } from '../documents/documents.repository';
 import { caseNotFound } from '../extract/extract.errors';
-import { buildCodeEmail, buildSignedCopyEmail } from './consent-emails';
+import { documentsLink } from '../intake/consent-email';
+import { buildCodeEmail, buildDocumentsEmail, buildSignedCopyEmail } from './consent-emails';
 import { CURRENT_FORM, formSha256, requiredStatementIds, sha256 } from './consent-form';
 import { buildConsentPdf, formatSignedAt } from './consent-pdf';
 import {
@@ -126,6 +130,7 @@ export class ConsentService {
   private sealKey: Buffer;
   private codeKey: Buffer;
   private logger: Logger;
+  private borrowerAppUrl: string;
 
   // mailer is null when email is not set up: codes cannot be sent then, so nobody can sign.
   constructor(
@@ -135,6 +140,7 @@ export class ConsentService {
     mailer: Mailer | null,
     sealKey: Buffer,
     logger: Logger,
+    borrowerAppUrl: string,
   ) {
     this.documents = documents;
     this.consents = consents;
@@ -144,6 +150,7 @@ export class ConsentService {
     // Codes are kept as an HMAC with a key of their own, so a copy of the table gives none away.
     this.codeKey = Buffer.from(hkdfSync('sha256', sealKey, 'onesovereign', 'consent-code', 32));
     this.logger = logger;
+    this.borrowerAppUrl = borrowerAppUrl;
   }
 
   // The form to sign, and the signature already made when there is one.
@@ -158,6 +165,7 @@ export class ConsentService {
     const code = current
       ? null
       : liveCode(await this.consents.latestCode(borrowerId, caseId), new Date());
+    const codeEmail = notificationEmailOf(signer);
 
     return {
       caseId,
@@ -165,16 +173,17 @@ export class ConsentService {
       form: { ...CURRENT_FORM, sha256: CURRENT_FORM_SHA256 },
       accountName: `${signer.firstName} ${signer.lastName}`,
       accountEmail: signer.email,
+      codeEmail,
       // A code already emailed and still good, so a reload does not ask for another.
-      code: code && code.sentTo === signer.email ? toCodeState(code) : null,
+      code: code && code.sentTo === codeEmail ? toCodeState(code) : null,
       signed: current?.record ? toSigned(current.record, lastSentCopy(copies)) : null,
       // A consent uploaded as a file before the page could be signed: it still counts.
       uploaded: current && !current.record ? toCaseDocument(current.document) : null,
     };
   }
 
-  // Emails a six-digit code to the account's address. Entering it to sign shows the signer could
-  // read that inbox at the time, not only that they knew the password.
+  // Emails a six-digit code to the borrower's notification address. Entering it to sign shows the
+  // signer could read that inbox at the time, not only that they knew the password.
   async sendCode(borrowerId: string, caseId: string) {
     await this.requireBorrowerCase(borrowerId, caseId);
     if (await this.currentConsent(caseId)) throw consentAlreadySigned();
@@ -182,6 +191,7 @@ export class ConsentService {
     const signer = await this.consents.findSigner(borrowerId);
     if (!signer) throw caseNotFound();
 
+    const to = notificationEmailOf(signer);
     const now = new Date();
     const latest = await this.consents.latestCode(borrowerId, caseId);
     const wait = latest ? latest.sentAt.getTime() + RESEND_AFTER_MS - now.getTime() : 0;
@@ -195,7 +205,7 @@ export class ConsentService {
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const sent = await this.mailer.send(
       buildCodeEmail({
-        to: signer.email,
+        to,
         firstName: signer.firstName,
         code,
         minutes: CODE_MINUTES,
@@ -205,7 +215,7 @@ export class ConsentService {
       codeId,
       caseId,
       borrowerId,
-      sentTo: signer.email,
+      sentTo: to,
       codeHash: this.hashCode(codeId, code),
       messageId: sent.id,
       sentAt: now,
@@ -235,7 +245,8 @@ export class ConsentService {
       throw nameMismatch(accountName);
     }
     const signaturePng = await readSignature(data.signature);
-    const code = await this.checkCode(borrowerId, caseId, data.code, signer.email);
+    const notificationEmail = notificationEmailOf(signer);
+    const code = await this.checkCode(borrowerId, caseId, data.code, notificationEmail);
 
     const consentId = Bun.randomUUIDv7();
     const documentId = Bun.randomUUIDv7();
@@ -318,12 +329,18 @@ export class ConsentService {
 
     // The signature stands whether or not the copy goes out; the borrower can download it.
     const copy = await this.emailCopy({
-      to: signer.email,
+      to: notificationEmail,
       firstName: signer.firstName,
       evidence,
       recordSha256,
       pdf,
       filename,
+    });
+    await this.emailDocumentsList({
+      to: notificationEmail,
+      firstName: signer.firstName,
+      accountEmail: signer.email,
+      info,
     });
 
     return {
@@ -342,7 +359,7 @@ export class ConsentService {
     return createHmac('sha256', this.codeKey).update(`${codeId}:${code}`).digest('hex');
   }
 
-  // The newest code for this case must be live, sent to the account's current address, and match.
+  // The newest code for this case must be live, sent to the current notification address, and match.
   private async checkCode(borrowerId: string, caseId: string, entered: string, email: string) {
     const latest = await this.consents.latestCode(borrowerId, caseId);
     if (!latest || latest.usedAt || latest.sentTo !== email) throw codeRequired();
@@ -356,7 +373,7 @@ export class ConsentService {
     return latest;
   }
 
-  // Emails the signed PDF to the account and keeps a row of it either way.
+  // Emails the signed PDF to the borrower and keeps a row of it either way.
   private async emailCopy(input: {
     to: string;
     firstName: string;
@@ -410,6 +427,44 @@ export class ConsentService {
         'could not save a consent delivery',
       );
       return messageId ? { sentTo: input.to, sentAt: new Date() } : null;
+    }
+  }
+
+  // Emails what to upload next. The signature already stands, so a failure is only logged.
+  private async emailDocumentsList(input: {
+    to: string;
+    firstName: string;
+    accountEmail: string;
+    info: CaseInfo;
+  }) {
+    const { info } = input;
+    try {
+      if (!this.mailer) throw emailUnavailable();
+      // The list the documents page asks for, required ones first as the page shows them.
+      const saved = await this.documents.listRequests(info.caseId);
+      const requests = currentRequests(info, saved);
+      const required = [];
+      const optional = [];
+      for (const request of requests) {
+        const item = { label: BORROWER_DOCUMENT_LABELS[request.type], required: request.required };
+        if (request.required) required.push(item);
+        else optional.push(item);
+      }
+      await this.mailer.send(
+        buildDocumentsEmail({
+          to: input.to,
+          firstName: input.firstName,
+          caseName: info.caseName,
+          documents: [...required, ...optional],
+          documentsLink: documentsLink(this.borrowerAppUrl, info.caseId),
+          accountEmail: input.accountEmail,
+        }),
+      );
+    } catch (failure) {
+      this.logger.error(
+        { err: failure, caseId: info.caseId },
+        'could not email the list of documents',
+      );
     }
   }
 

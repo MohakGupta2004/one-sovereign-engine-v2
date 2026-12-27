@@ -7,6 +7,10 @@ export function consentLink(borrowerAppUrl: string, caseId: string) {
   return borrowerAppUrl + '/cases/' + encodeURIComponent(caseId) + '/consent';
 }
 
+export function documentsLink(borrowerAppUrl: string, caseId: string) {
+  return borrowerAppUrl + '/cases/' + encodeURIComponent(caseId) + '/documents';
+}
+
 function placeOf(intake: IntakeRow) {
   return [intake.propertyCity, intake.propertyProvince].filter(Boolean).join(', ');
 }
@@ -80,7 +84,8 @@ export function buildConsentEmail(intake: IntakeRow, to: string, link: string): 
     },
   ];
   const button = 'Sign the consent form';
-  const signIn = `Sign in with ${to}, the account you used to chat with us.`;
+  // The login email, which is not always the address this goes to.
+  const signIn = `Sign in with ${intake.borrower.email}, the account you used to chat with us.`;
   const fallback = 'If the button does not work, paste this link into your browser:';
   const why =
     'You are receiving this because you asked about a mortgage with OneSovereign. If that was not you, you can ignore this email.';

@@ -402,6 +402,33 @@ describe('extract applications', () => {
     ).toEqual([null, null]);
   });
 
+  it('keeps both sides of an assignment when a role is changed by hand', async () => {
+    const app = createTestApp({
+      ai: fakeApplicantsAi([
+        { name: 'John Smith', role: 'ASSIGNOR' },
+        { name: 'Jane Doe', role: 'ASSIGNEE' },
+      ]),
+    });
+    const caseId = await createCase(app, 2, { dealType: 'HOUSE', purchaseType: 'ASSIGNMENT' });
+    const uploaded = await uploadApplications(app, caseId);
+    const [john, jane] = uploaded.body;
+    const setRole = (applicationId: string, assignmentRole: string | null) =>
+      request(app)
+        .patch(`/api/v1/extract/applications/${applicationId}`)
+        .set('Authorization', brokerAuth())
+        .send({ assignmentRole });
+
+    const sameSide = await setRole(jane.applicationId, 'ASSIGNOR');
+    expect(sameSide.status).toBe(409);
+    expect(sameSide.body.error.code).toBe('assignment_needs_both_sides');
+
+    // Swapping: clear one, move the other, then fill the empty one.
+    await setRole(john.applicationId, null).expect(200);
+    await setRole(jane.applicationId, 'ASSIGNOR').expect(200);
+    await setRole(john.applicationId, 'ASSIGNOR').expect(409);
+    await setRole(john.applicationId, 'ASSIGNEE').expect(200);
+  });
+
   it('tells the model to skip spouses and partners', async () => {
     const systemPrompts: string[] = [];
     const prompts: string[] = [];

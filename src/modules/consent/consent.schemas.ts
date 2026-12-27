@@ -16,7 +16,7 @@ export const signConsentSchema = z.object({
     .string()
     .min(1)
     .max(Math.ceil((MAX_SIGNATURE_BYTES * 4) / 3) + 100),
-  // The code emailed to the account, which proves the signer can read that inbox.
+  // The code emailed to the borrower, which proves the signer can read that inbox.
   code: z
     .string()
     .trim()
