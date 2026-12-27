@@ -54,7 +54,11 @@ export class DocumentController {
   saveRequests = async (req: Request, res: Response) => {
     const caseId = parseId(req.params.caseId, 'caseId');
     const body = parseBody(documentRequestsSchema, req.body);
-    const result = await this.documentService.saveRequests(caseId, body.requests);
+    const result = await this.documentService.saveRequests(
+      caseId,
+      body.requests,
+      body.customRequests,
+    );
     res.json(result);
   };
 

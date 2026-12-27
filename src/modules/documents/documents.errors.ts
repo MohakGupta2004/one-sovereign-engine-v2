@@ -37,6 +37,10 @@ export function typeNotRequested() {
   return new AppError(403, 'type_not_requested', 'Your broker did not ask for this document.');
 }
 
+export function unknownCustomRequest() {
+  return new AppError(400, 'unknown_custom_request', 'This case has no such upload field.');
+}
+
 export function consentLocked() {
   return new AppError(400, 'consent_locked', 'The consent form can only come from the borrower.');
 }

@@ -101,6 +101,7 @@ function toCaseDocument(row: Document) {
     sizeBytes: row.sizeBytes,
     uploadedBy: row.uploadedBy,
     uploadedAt: row.uploadedAt,
+    customRequestId: row.customRequestId,
   };
 }
 
@@ -443,13 +444,16 @@ export class ConsentService {
       // The list the documents page asks for, required ones first as the page shows them.
       const saved = await this.documents.listRequests(info.caseId);
       const requests = currentRequests(info, saved);
-      const required = [];
-      const optional = [];
+      const items = [];
       for (const request of requests) {
-        const item = { label: BORROWER_DOCUMENT_LABELS[request.type], required: request.required };
-        if (request.required) required.push(item);
-        else optional.push(item);
+        items.push({ label: BORROWER_DOCUMENT_LABELS[request.type], required: request.required });
       }
+      const customRequests = await this.documents.listCustomRequests(info.caseId);
+      for (const field of customRequests) {
+        items.push({ label: field.label, required: field.required });
+      }
+      const required = items.filter((item) => item.required);
+      const optional = items.filter((item) => !item.required);
       await this.mailer.send(
         buildDocumentsEmail({
           to: input.to,

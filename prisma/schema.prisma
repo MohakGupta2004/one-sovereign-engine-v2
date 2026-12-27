@@ -75,6 +75,7 @@ model Case {
 
   documents        Document[]
   documentRequests DocumentRequest[]
+  customRequests   CustomDocumentRequest[]
   pipelineSteps    PipelineStep[]
   notifications    Notification[]
   summaryPictures  SummaryPicture[]
@@ -332,20 +333,23 @@ enum NotificationKind {
 }
 
 model Document {
-  documentId String         @id @default(uuid(7)) @map("document_id") @db.Uuid
-  caseId     String         @map("case_id") @db.Uuid
-  type       DocumentType
+  documentId      String         @id @default(uuid(7)) @map("document_id") @db.Uuid
+  caseId          String         @map("case_id") @db.Uuid
+  type            DocumentType
   // Object name in the storage bucket, made by the server.
-  objectId   String         @unique @map("object_id")
-  filename   String
-  mimeType   String         @map("mime_type")
-  sizeBytes  Int            @map("size_bytes")
-  uploadedBy UploadedBy     @map("uploaded_by")
-  status     DocumentStatus @default(PENDING)
-  createdAt  DateTime       @default(now()) @map("created_at")
-  uploadedAt DateTime?      @map("uploaded_at")
+  objectId        String         @unique @map("object_id")
+  filename        String
+  mimeType        String         @map("mime_type")
+  sizeBytes       Int            @map("size_bytes")
+  uploadedBy      UploadedBy     @map("uploaded_by")
+  status          DocumentStatus @default(PENDING)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  uploadedAt      DateTime?      @map("uploaded_at")
+  // Set when the file was uploaded to one of the broker's own fields. Its type is then OTHER.
+  customRequestId String?        @map("custom_request_id") @db.Uuid
 
-  case          Case           @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  case          Case                   @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  customRequest CustomDocumentRequest? @relation(fields: [customRequestId], references: [id], onDelete: SetNull)
   // Set when this is the PDF made from a signed consent.
   consentRecord ConsentRecord?
 
@@ -363,6 +367,21 @@ model DocumentRequest {
 
   @@id([caseId, type])
   @@map("document_request")
+}
+
+// An upload field the broker named for one case, such as "Driving licence".
+model CustomDocumentRequest {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  caseId    String   @map("case_id") @db.Uuid
+  label     String
+  required  Boolean
+  createdAt DateTime @default(now()) @map("created_at")
+
+  case      Case       @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  documents Document[]
+
+  @@index([caseId])
+  @@map("custom_document_request")
 }
 
 // The last run of one extraction step of a case.
