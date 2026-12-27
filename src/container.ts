@@ -28,6 +28,12 @@ import {
 import { NotificationController } from './modules/documents/notification.controller';
 import { NotificationService } from './modules/documents/notification.service';
 import { PipelineService } from './modules/documents/pipeline.service';
+import { EmailChangeController } from './modules/email-change/email-change.controller';
+import {
+  type EmailChangeRepository,
+  PrismaEmailChangeRepository,
+} from './modules/email-change/email-change.repository';
+import { EmailChangeService } from './modules/email-change/email-change.service';
 import { ApplicationController } from './modules/extract/application.controller';
 import { ApplicationService } from './modules/extract/application.service';
 import { CaseController } from './modules/extract/case.controller';
@@ -64,6 +70,13 @@ import { PropertyService } from './modules/extract/property.service';
 import { IntakeController } from './modules/intake/intake.controller';
 import { type IntakeRepository, PrismaIntakeRepository } from './modules/intake/intake.repository';
 import { IntakeService } from './modules/intake/intake.service';
+import { PictureController } from './modules/pictures/picture.controller';
+import {
+  type PictureRepository,
+  PrismaPictureRepository,
+} from './modules/pictures/picture.repository';
+import { PictureService } from './modules/pictures/picture.service';
+import { DealStoryService } from './modules/summary/deal-story.service';
 import { SummaryController } from './modules/summary/summary.controller';
 import { SummaryService } from './modules/summary/summary.service';
 import { type DocumentStorage, GcsDocumentStorage } from './storage/document-storage';
@@ -77,8 +90,10 @@ export type Overrides = {
   auth?: AuthRepository;
   borrower?: BorrowerRepository;
   intake?: IntakeRepository;
+  emailChange?: EmailChangeRepository;
   documents?: DocumentRepository;
   consent?: ConsentRepository;
+  pictures?: PictureRepository;
   storage?: DocumentStorage;
   mailer?: Mailer;
 };
@@ -117,11 +132,17 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   let intakeRepository: IntakeRepository = new PrismaIntakeRepository(prisma);
   if (overrides.intake) intakeRepository = overrides.intake;
 
+  let emailChangeRepository: EmailChangeRepository = new PrismaEmailChangeRepository(prisma);
+  if (overrides.emailChange) emailChangeRepository = overrides.emailChange;
+
   let documentRepository: DocumentRepository = new PrismaDocumentRepository(prisma);
   if (overrides.documents) documentRepository = overrides.documents;
 
   let consentRepository: ConsentRepository = new PrismaConsentRepository(prisma);
   if (overrides.consent) consentRepository = overrides.consent;
+
+  let pictureRepository: PictureRepository = new PrismaPictureRepository(prisma);
+  if (overrides.pictures) pictureRepository = overrides.pictures;
 
   let storage: DocumentStorage | null = null;
   if (overrides.storage) {
@@ -173,10 +194,34 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     constructionBudget: constructionBudgetExtractor,
     builderBio: builderBioExtractor,
   };
+  const summaryService = new SummaryService(
+    extractRepository,
+    financialRecordRepository,
+    propertyRepository,
+  );
+  const dealStoryService = new DealStoryService(
+    ai,
+    summaryService,
+    extractRepository,
+    documentRepository,
+    storage,
+    logger,
+  );
+  const pictureService = new PictureService(
+    pictureRepository,
+    ai,
+    storage,
+    extractRepository,
+    propertyRepository,
+    documentRepository,
+    logger,
+  );
   const pipelineService = new PipelineService(
     documentRepository,
     storage,
     pipelineExtractors,
+    dealStoryService,
+    pictureService,
     logger,
   );
   const documentService = new DocumentService(documentRepository, storage, pipelineService, logger);
@@ -189,6 +234,7 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
       mailer,
       consentSealKey(config),
       logger,
+      config.BORROWER_APP_URL,
     ),
   );
   const notificationController = new NotificationController(
@@ -198,11 +244,18 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   const authService = new AuthService(authRepository, config);
   const authController = new AuthController(authService);
   const borrowerController = new BorrowerController(new BorrowerService(borrowerRepository));
-  const intakeController = new IntakeController(
-    new IntakeService(intakeRepository, mailer, config.BORROWER_APP_URL),
+  const intakeService = new IntakeService(
+    intakeRepository,
+    mailer,
+    config.BORROWER_APP_URL,
+    logger,
+  );
+  const intakeController = new IntakeController(intakeService);
+  const emailChangeController = new EmailChangeController(
+    new EmailChangeService(emailChangeRepository, intakeService, logger),
   );
 
-  const caseService = new CaseService(extractRepository, documentService);
+  const caseService = new CaseService(extractRepository, documentService, pictureService);
   const applicationService = new ApplicationService(extractRepository);
   const financialRecordService = new FinancialRecordService(
     financialRecordRepository,
@@ -215,12 +268,9 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
   const financialRecordController = new FinancialRecordController(financialRecordService);
   const propertyController = new PropertyController(propertyService);
 
-  const summaryService = new SummaryService(
-    extractRepository,
-    financialRecordRepository,
-    propertyRepository,
-  );
-  const summaryController = new SummaryController(summaryService);
+  const summaryController = new SummaryController(summaryService, pipelineService);
+
+  const pictureController = new PictureController(pictureService, pipelineService);
 
   const extractControllers = [
     new ExtractController(applicationExtractor),
@@ -244,12 +294,15 @@ export function createContainer(config: Config, overrides: Overrides = {}) {
     authController,
     borrowerController,
     intakeController,
+    emailChangeController,
     caseController,
     applicationController,
     financialRecordController,
     propertyController,
     summaryController,
+    documentService,
     documentController,
+    pictureController,
     consentController,
     notificationController,
     pipelineService,

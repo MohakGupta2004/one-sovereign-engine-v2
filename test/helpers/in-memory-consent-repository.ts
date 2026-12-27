@@ -53,6 +53,7 @@ export class InMemoryConsentRepository implements ConsentRepository {
       firstName: 'John',
       lastName: 'Smith',
       email: 'john@example.com',
+      notificationEmail: null,
       phone: '+16045550100',
     };
   }

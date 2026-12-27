@@ -1,8 +1,10 @@
 import { type Application, type Case, Prisma } from '../../src/generated/prisma/client';
 import { planMerge } from '../../src/modules/extract/applicant-merge';
+import { caseNotFound } from '../../src/modules/extract/extract.errors';
 import type {
   AnnualIncomeUpdate,
   CreditScoreUpdate,
+  DealStory,
   ExtractRepository,
   NewApplication,
 } from '../../src/modules/extract/extract.repository';
@@ -65,7 +67,7 @@ export class InMemoryExtractRepository implements ExtractRepository {
   }
 
   async listCases() {
-    return this.cases;
+    return this.cases.toReversed();
   }
 
   async findCase(caseId: string) {
@@ -192,6 +194,15 @@ export class InMemoryExtractRepository implements ExtractRepository {
       rows.push(row);
     }
     return rows;
+  }
+
+  async fillDealStory(caseId: string, story: DealStory) {
+    const row = await this.findCase(caseId);
+    if (!row) throw caseNotFound();
+    if (story.purpose && !row.purpose) row.purpose = story.purpose;
+    if (story.useOfFunds && !row.useOfFunds) row.useOfFunds = story.useOfFunds;
+    if (story.exitStrategy && !row.exitStrategy) row.exitStrategy = story.exitStrategy;
+    return row;
   }
 
   async addCaseCost(caseId: string, cost: number) {

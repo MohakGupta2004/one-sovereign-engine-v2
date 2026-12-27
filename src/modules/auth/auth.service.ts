@@ -1,6 +1,7 @@
 import type { Config } from '../../config';
 import { AppError } from '../../errors/app-error';
 import type { Borrower } from '../../generated/prisma/client';
+import { notificationEmailOf } from '../borrower/notification-email';
 import type { AuthRepository } from './auth.repository';
 import type { BorrowerLoginData, RegisterBorrowerData } from './auth.schemas';
 import { checkPassword, hashPassword } from './password';
@@ -12,7 +13,9 @@ export type PublicBorrower = {
   username: string;
   firstName: string;
   lastName: string;
+  // The login email. Our emails go to notificationEmail.
   email: string;
+  notificationEmail: string;
   phone: string;
   createdAt: Date;
 };
@@ -24,6 +27,7 @@ export function toPublicBorrower(borrower: Borrower): PublicBorrower {
     firstName: borrower.firstName,
     lastName: borrower.lastName,
     email: borrower.email,
+    notificationEmail: notificationEmailOf(borrower),
     phone: borrower.phone,
     createdAt: borrower.createdAt,
   };

@@ -1,4 +1,5 @@
 import type {
+  CaseIntake,
   Document,
   DocumentType,
   IntakeDecision,
@@ -17,6 +18,7 @@ import type { InMemoryExtractRepository } from './in-memory-extract-repository';
 export class InMemoryDocumentRepository implements DocumentRepository {
   private cases: InMemoryExtractRepository;
   private decisions = new Map<string, IntakeDecision>();
+  private intakes = new Map<string, CaseIntake>();
   private documents: Document[] = [];
   private requests = new Map<string, RequestItem[]>();
   private steps: PipelineStep[] = [];
@@ -31,13 +33,27 @@ export class InMemoryDocumentRepository implements DocumentRepository {
     this.decisions.set(caseId, decision);
   }
 
+  // Test setup: the chat answers behind a case.
+  setIntake(caseId: string, intake: CaseIntake) {
+    this.intakes.set(caseId, intake);
+  }
+
+  async findIntake(caseId: string) {
+    return this.intakes.get(caseId) ?? null;
+  }
+
   async findCaseInfo(caseId: string) {
     const row = await this.cases.findCase(caseId);
     if (!row) return null;
 
     let borrower = null;
     if (row.borrowerId) {
-      borrower = { firstName: 'John', lastName: 'Smith', email: 'john@example.com' };
+      borrower = {
+        firstName: 'John',
+        lastName: 'Smith',
+        email: 'john@example.com',
+        notificationEmail: 'john@example.com',
+      };
     }
     return {
       caseId,
@@ -128,12 +144,13 @@ export class InMemoryDocumentRepository implements DocumentRepository {
     }
   }
 
-  async createNotification(caseId: string, kind: NotificationKind, message: string) {
-    const row = await this.cases.findCase(caseId);
+  // A null case is for notifications about no case, which the email change fake adds here.
+  async createNotification(caseId: string | null, kind: NotificationKind, message: string) {
+    const row = caseId ? await this.cases.findCase(caseId) : null;
     this.notifications.push({
       notificationId: Bun.randomUUIDv7(),
       caseId,
-      caseName: row?.caseName ?? '',
+      caseName: row?.caseName ?? null,
       kind,
       message,
       readAt: null,

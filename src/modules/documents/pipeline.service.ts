@@ -6,6 +6,8 @@ import { caseNotFound } from '../extract/extract.errors';
 import { mortgageListSchema } from '../extract/extract.schemas';
 import type { ApplicationExtractor, AppraisalExtractor, Extractor } from '../extract/extractors';
 import type { UploadedDoc } from '../extract/extractors';
+import type { PictureService } from '../pictures/picture.service';
+import type { DealStoryService } from '../summary/deal-story.service';
 import { getTemplate } from '../summary/template';
 import { type ExtractableType, PIPELINE_STAGES, extractableTypes } from './document-types';
 import {
@@ -18,6 +20,8 @@ import {
 import type { CaseInfo, DocumentRepository } from './documents.repository';
 import type { RunPipelineData } from './documents.schemas';
 
+// Broker notes added to the finish message.
+const NOTIFIED_NOTES = 2;
 const RESTARTED_MESSAGE = 'The server restarted during this step. Run it again.';
 const UNEXPECTED_MESSAGE =
   'An unexpected error stopped this step. The details are in the server log.';
@@ -89,6 +93,8 @@ export class PipelineService {
   private repository: DocumentRepository;
   private storage: DocumentStorage | null;
   private extractors: PipelineExtractors;
+  private dealStoryService: DealStoryService;
+  private pictureService: PictureService;
   private logger: Logger;
   // There is one server process, so memory is enough to stop two runs on one case.
   private runningCases = new Set<string>();
@@ -97,11 +103,15 @@ export class PipelineService {
     repository: DocumentRepository,
     storage: DocumentStorage | null,
     extractors: PipelineExtractors,
+    dealStoryService: DealStoryService,
+    pictureService: PictureService,
     logger: Logger,
   ) {
     this.repository = repository;
     this.storage = storage;
     this.extractors = extractors;
+    this.dealStoryService = dealStoryService;
+    this.pictureService = pictureService;
     this.logger = logger;
   }
 
@@ -149,6 +159,29 @@ export class PipelineService {
     void this.run(info, data);
   }
 
+  // The broker's button. It takes the same lock as a run, so the two can't write at once.
+  async writeStory(caseId: string) {
+    if (this.runningCases.has(caseId)) throw pipelineRunning();
+    this.runningCases.add(caseId);
+    try {
+      return await this.dealStoryService.write(caseId);
+    } finally {
+      this.runningCases.delete(caseId);
+    }
+  }
+
+  // The broker's button, under the same lock.
+  async findPictures(caseId: string) {
+    if (this.runningCases.has(caseId)) throw pipelineRunning();
+    this.runningCases.add(caseId);
+    try {
+      await this.pictureService.extractFromAppraisal(caseId);
+      return await this.pictureService.list(caseId);
+    } finally {
+      this.runningCases.delete(caseId);
+    }
+  }
+
   private async checkCanRun(caseId: string, data: RunPipelineData) {
     const info = await this.repository.findCaseInfo(caseId);
     if (!info) throw caseNotFound();
@@ -168,6 +201,7 @@ export class PipelineService {
   private async run(info: CaseInfo, data: RunPipelineData) {
     let read = 0;
     let failed = 0;
+    let appraisalRead = false;
     try {
       const allowed = typesFor(info);
       for (const stage of PIPELINE_STAGES) {
@@ -180,9 +214,11 @@ export class PipelineService {
         const results = await Promise.allSettled(
           types.map((type) => this.runStep(info.caseId, type, documentsOfType(documents, type))),
         );
-        for (const result of results) {
+        for (let index = 0; index < results.length; index++) {
+          const result = results[index];
           if (result.status === 'fulfilled' && result.value) {
             read++;
+            if (types[index] === 'APPRAISAL') appraisalRead = true;
             continue;
           }
           failed++;
@@ -192,12 +228,46 @@ export class PipelineService {
         }
       }
 
-      const message = `${info.caseName}: ${read} read, ${failed} failed.`;
+      let message = `${info.caseName}: ${read} read, ${failed} failed.`;
+      if (appraisalRead) {
+        message += await this.addPicturesAfterRun(info.caseId);
+        message += await this.writeStoryAfterRun(info.caseId);
+      }
       await this.repository.createNotification(info.caseId, 'PIPELINE_FINISHED', message);
     } catch (error) {
       this.logger.error({ err: error, caseId: info.caseId }, 'pipeline run failed');
     } finally {
       this.runningCases.delete(info.caseId);
+    }
+  }
+
+  // What the finish message gets to add. A failure here never changes the result of the run.
+  private async addPicturesAfterRun(caseId: string) {
+    try {
+      const added = await this.pictureService.extractFromAppraisal(caseId);
+      if (added === 0) return '';
+      if (added === 1) return ' 1 picture added to the summary.';
+      return ` ${added} pictures added to the summary.`;
+    } catch (error) {
+      this.logger.error({ err: error, caseId }, 'pictures not read from the appraisal');
+      return '';
+    }
+  }
+
+  // What the finish message gets to add. A failure here never changes the result of the run.
+  private async writeStoryAfterRun(caseId: string) {
+    try {
+      if (!(await this.dealStoryService.hasBlankFields(caseId))) return '';
+
+      const { brokerNotes } = await this.dealStoryService.write(caseId);
+      let text = ' Purpose and exit strategy written.';
+      if (brokerNotes.length > 0) {
+        text += ` Check: ${brokerNotes.slice(0, NOTIFIED_NOTES).join(' ')}`;
+      }
+      return text;
+    } catch (error) {
+      this.logger.error({ err: error, caseId }, 'deal story failed');
+      return '';
     }
   }
 

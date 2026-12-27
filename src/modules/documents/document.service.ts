@@ -57,7 +57,7 @@ function defaultRequestsFor(info: CaseInfo) {
 }
 
 // The broker's saved list without the documents the loan type no longer uses, or the default list.
-function currentRequests(info: CaseInfo, saved: RequestItem[]): RequestItem[] {
+export function currentRequests(info: CaseInfo, saved: RequestItem[]): RequestItem[] {
   const defaults = defaultRequestsFor(info);
   const usable = saved.filter((request) => isRequested(defaults, request.type));
   if (usable.length === 0) return defaults;
@@ -81,6 +81,8 @@ export class DocumentService {
   private storage: DocumentStorage | null;
   private pipelineService: PipelineService;
   private logger: Logger;
+  // Deletes of stored files still going on after their request was answered.
+  private cleanups = new Set<Promise<void>>();
 
   constructor(
     repository: DocumentRepository,
@@ -215,8 +217,19 @@ export class DocumentService {
     return this.repository.listObjectIds(caseId);
   }
 
-  // Used after a case is deleted: a failure is only logged, the case is already gone.
-  async deleteObjects(objectIds: string[]) {
+  // Used after a case is deleted. Returns at once, so the request does not wait for storage.
+  deleteObjectsInBackground(objectIds: string[]) {
+    const cleanup = this.deleteObjects(objectIds);
+    this.cleanups.add(cleanup);
+    void cleanup.then(() => this.cleanups.delete(cleanup));
+  }
+
+  async waitForCleanups() {
+    await Promise.all(this.cleanups);
+  }
+
+  // A failure is only logged: the case is already gone.
+  private async deleteObjects(objectIds: string[]) {
     if (!this.storage) return;
     for (const objectId of objectIds) {
       try {
@@ -327,7 +340,7 @@ export class DocumentService {
     const name = `${borrower.firstName} ${borrower.lastName}`;
 
     if (document.type === 'CONSENT') {
-      // Later: email the borrower the link to the documents page from here.
+      // A consent uploaded as a file sends no email: only signing on the page does (ConsentService).
       const message = `${name} signed the consent form.`;
       await this.repository.createNotification(info.caseId, 'CONSENT_UPLOADED', message);
       return;

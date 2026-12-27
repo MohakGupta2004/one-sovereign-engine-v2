@@ -1,8 +1,11 @@
+import { AppError } from '../../errors/app-error';
 import type { IntakeDecision } from '../../generated/prisma/client';
+import type { Logger } from '../../logger';
 import { emailUnavailable } from '../../mail/mail.errors';
 import type { Mailer } from '../../mail/mailer';
 import { toPublicBorrower } from '../auth/auth.service';
 import { intakeLocked } from '../borrower/borrower.errors';
+import { notificationEmailOf } from '../borrower/notification-email';
 import { buildConsentEmail, consentLink } from './consent-email';
 import { intakeNotFound, noCaseYet } from './intake.errors';
 import type { ApprovePlan, IntakeRepository, IntakeRow } from './intake.repository';
@@ -23,12 +26,19 @@ export class IntakeService {
   private repository: IntakeRepository;
   private mailer: Mailer | null;
   private borrowerAppUrl: string;
+  private logger: Logger;
 
-  // mailer is null when email is not set up; sending then answers 503.
-  constructor(repository: IntakeRepository, mailer: Mailer | null, borrowerAppUrl: string) {
+  // mailer is null when email is not set up: approving still works, and sending answers 503.
+  constructor(
+    repository: IntakeRepository,
+    mailer: Mailer | null,
+    borrowerAppUrl: string,
+    logger: Logger,
+  ) {
     this.repository = repository;
     this.mailer = mailer;
     this.borrowerAppUrl = borrowerAppUrl;
+    this.logger = logger;
   }
 
   async list(decision?: IntakeDecision) {
@@ -52,13 +62,28 @@ export class IntakeService {
     return toIntakeResponse(row);
   }
 
-  // The case is made here, and only here.
+  // The case is made here, and only here. The borrower is then emailed the consent link.
   async approve(intakeId: string) {
     const intake = await this.findPending(intakeId);
     const { plan, applied } = buildApprovePlan(intake);
     const row = await this.repository.approve(intakeId, plan);
-    // The borrower is not emailed here: the broker sends the consent link with emailConsentLink.
-    return { intake: toIntakeResponse(row), applied };
+
+    // The case is already made, so a failed send is only reported. The broker can send it again.
+    let emailError: string | null = null;
+    try {
+      await this.emailConsentLink(intakeId);
+    } catch (failure) {
+      emailError = 'The email could not be sent.';
+      if (failure instanceof AppError) emailError = failure.message;
+      this.logger.error(
+        { err: failure, intakeId },
+        'could not email the consent link after approval',
+      );
+    }
+
+    // Read again, so the answer shows the send that was just saved.
+    const saved = await this.repository.find(intakeId);
+    return { intake: toIntakeResponse(saved ?? row), applied, emailError };
   }
 
   // Emails the borrower the link to sign the consent and upload documents. The address and the
@@ -69,7 +94,7 @@ export class IntakeService {
     if (!row.case) throw noCaseYet(row.decision);
     if (!this.mailer) throw emailUnavailable();
 
-    const to = row.borrower.email;
+    const to = notificationEmailOf(row.borrower);
     const link = consentLink(this.borrowerAppUrl, row.case.caseId);
     const sent = await this.mailer.send(buildConsentEmail(row, to, link));
     // Saved only after Resend accepts it, so a failed send is never shown as sent.

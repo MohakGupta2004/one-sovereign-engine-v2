@@ -12,8 +12,10 @@ import { requireRole } from './modules/auth/require-auth';
 import { borrowerRoutes } from './modules/borrower/borrower.routes';
 import { consentRoutes } from './modules/consent/consent.routes';
 import { documentRoutes, notificationRoutes } from './modules/documents/documents.routes';
+import { emailChangeRoutes } from './modules/email-change/email-change.routes';
 import { extractRoutes } from './modules/extract/extract.routes';
 import { intakeRoutes } from './modules/intake/intake.routes';
+import { pictureRoutes } from './modules/pictures/pictures.routes';
 import { summaryRoutes } from './modules/summary/summary.routes';
 
 export function createApp(container: Container) {
@@ -52,10 +54,12 @@ export function createApp(container: Container) {
       container.borrowerController,
       container.documentController,
       container.consentController,
+      container.emailChangeController,
       secret,
     ),
   );
   app.use('/api/v1/cases', brokerOnly, documentRoutes(container.documentController));
+  app.use('/api/v1/cases', brokerOnly, pictureRoutes(container.pictureController));
   app.use('/api/v1/cases', brokerOnly, consentRoutes(container.consentController));
   app.use(
     '/api/v1/notifications',
@@ -63,6 +67,7 @@ export function createApp(container: Container) {
     notificationRoutes(container.notificationController),
   );
   app.use('/api/v1/intakes', brokerOnly, intakeRoutes(container.intakeController));
+  app.use('/api/v1/email-changes', brokerOnly, emailChangeRoutes(container.emailChangeController));
   app.use(
     '/api/v1/extract',
     brokerOnly,

@@ -67,6 +67,22 @@ export const DOCUMENT_LABELS: Record<DocumentType, string> = {
   OTHER: 'Other',
 };
 
+// What the borrower reads in our emails: the same wording as their documents page.
+export const BORROWER_DOCUMENT_LABELS: Record<DocumentType, string> = {
+  APPLICATION: 'Mortgage application',
+  CREDIT_BUREAU: 'Credit report',
+  ANNUAL_INCOME: 'T1 or Notice of Assessment',
+  NET_WORTH: 'Net worth statement',
+  APPRAISAL: 'Property appraisal',
+  PURCHASE_CONTRACT: 'Purchase contract',
+  MORTGAGE_STATEMENT: 'Existing mortgage statement',
+  RENT_SCHEDULE: 'Rent schedule or lease',
+  CONSTRUCTION_BUDGET: 'Construction budget',
+  BUILDER_BIO: "Builder's project history",
+  CONSENT: 'Signed consent',
+  OTHER: 'Other documents',
+};
+
 // Some documents only belong to some loan types.
 function isOffered(type: DocumentType, template: Template): boolean {
   if (type === 'PURCHASE_CONTRACT') return !isRefinanceTemplate(template);
