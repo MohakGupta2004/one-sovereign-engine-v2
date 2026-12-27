@@ -427,6 +427,8 @@ describe('broker documents', () => {
       .send({ requests });
     expect(saved.body).toEqual(requests);
     const after = await getDocuments(context);
+    // Other documents are always asked for, saved or not.
+    expect(after.body.requests).toEqual([...requests, { type: 'OTHER', required: false }]);
     expect(after.body.requestsSaved).toBe(true);
 
     const consent = await request(context.app)
@@ -501,6 +503,196 @@ describe('broker documents', () => {
 
     expect(documents.status).toBe(403);
     expect(notifications.status).toBe(403);
+  });
+});
+
+type Field = { id?: string; label: string; required: boolean };
+type SavedField = { id: string; label: string; required: boolean };
+
+const APPLICATION_ONLY = [{ type: 'APPLICATION', required: true }];
+
+function saveFields(context: Context, customRequests?: Field[], requests = APPLICATION_ONLY) {
+  return request(context.app)
+    .put(`/api/v1/cases/${context.caseId}/document-requests`)
+    .set('Authorization', brokerAuth())
+    .send({ requests, customRequests });
+}
+
+// Saves the fields and returns them with their ids.
+async function makeFields(context: Context, fields: Field[]): Promise<SavedField[]> {
+  await saveFields(context, fields).expect(200);
+  return (await getDocuments(context)).body.customRequests;
+}
+
+function startFieldUpload(context: Context, role: Role, customRequestId: string, type = 'OTHER') {
+  return request(context.app)
+    .post(documentsPath(context, role))
+    .set('Authorization', auth(role))
+    .send({ type, filename: 'id.pdf', mimeType: PDF, sizeBytes: 100, customRequestId });
+}
+
+async function uploadToField(context: Context, role: Role, customRequestId: string) {
+  const started = await startFieldUpload(context, role, customRequestId);
+  expect(started.status).toBe(201);
+  context.storage.put(started.body.uploadUrl, await createPdf(), PDF);
+  await completeUpload(context, role, started.body.documentId).expect(200);
+  return started.body.documentId as string;
+}
+
+const TWO_FIELDS = [
+  { label: 'ID', required: true },
+  { label: 'Driving licence', required: true },
+];
+
+describe('custom upload fields', () => {
+  it('shows them to the borrower only after consent, in the saved order', async () => {
+    const context = await setup();
+    await makeFields(context, TWO_FIELDS);
+    const locked = await getDocuments(context, 'borrower');
+    expect(locked.body.customRequests).toEqual([]);
+
+    await upload(context, 'borrower', 'CONSENT');
+    const open = await getDocuments(context, 'borrower');
+    const labels = open.body.customRequests.map((field: SavedField) => field.label);
+    expect(labels).toEqual(['ID', 'Driving licence']);
+    expect(open.body.requests).toContainEqual({ type: 'OTHER', required: false });
+  });
+
+  it('keeps files linked when the list is saved again', async () => {
+    const context = await setup();
+    await upload(context, 'borrower', 'CONSENT');
+    const [id] = await makeFields(context, TWO_FIELDS);
+    await uploadToField(context, 'borrower', id.id);
+
+    const renamed = await makeFields(context, [{ id: id.id, label: 'Photo ID', required: false }]);
+    expect(renamed).toEqual([{ id: id.id, label: 'Photo ID', required: false }]);
+    // Left out = unchanged.
+    await saveFields(context).expect(200);
+
+    const body = (await getDocuments(context)).body;
+    expect(body.customRequests).toEqual(renamed);
+    expect(body.documents[1].customRequestId).toBe(id.id);
+    expect(body.documents[1].type).toBe('OTHER');
+  });
+
+  it('keeps the files of a deleted field as plain Other', async () => {
+    const context = await setup();
+    const [id] = await makeFields(context, TWO_FIELDS);
+    await uploadToField(context, 'broker', id.id);
+
+    await makeFields(context, []);
+
+    const documents = (await getDocuments(context)).body.documents;
+    expect(documents).toHaveLength(1);
+    expect(documents[0].type).toBe('OTHER');
+    expect(documents[0].customRequestId).toBeNull();
+  });
+
+  it('turns a moved file into a plain Other file', async () => {
+    const context = await setup();
+    const [id] = await makeFields(context, TWO_FIELDS);
+    const documentId = await uploadToField(context, 'broker', id.id);
+
+    const moved = await request(context.app)
+      .patch(`${documentsPath(context, 'broker')}/${documentId}`)
+      .set('Authorization', brokerAuth())
+      .send({ type: 'OTHER' });
+
+    expect(moved.status).toBe(200);
+    expect(moved.body.customRequestId).toBeNull();
+  });
+
+  it('a required field added later makes the case incomplete again', async () => {
+    const context = await setup();
+    await upload(context, 'borrower', 'CONSENT');
+    await saveFields(context, []).expect(200);
+    await upload(context, 'borrower', 'APPLICATION');
+    const [id] = await makeFields(context, TWO_FIELDS);
+    await saveFields(context, [{ ...id, required: true }]).expect(200);
+
+    const countReady = async () => {
+      const found = kinds(await getNotifications(context));
+      return found.filter((kind) => kind === 'REQUIRED_DOCUMENTS_READY').length;
+    };
+    await upload(context, 'borrower', 'OTHER');
+    expect(await countReady()).toBe(1);
+    await uploadToField(context, 'borrower', id.id);
+    expect(await countReady()).toBe(2);
+  });
+
+  it('counts each field and plain Other on its own', async () => {
+    const context = await setup();
+    await upload(context, 'borrower', 'CONSENT');
+    const [id, licence] = await makeFields(context, TWO_FIELDS);
+    const otherRequired = [{ type: 'OTHER', required: true }];
+    await saveFields(context, [id, licence], otherRequired).expect(200);
+
+    await uploadToField(context, 'borrower', id.id);
+    expect(kinds(await getNotifications(context))).not.toContain('REQUIRED_DOCUMENTS_READY');
+    await upload(context, 'borrower', 'OTHER');
+    expect(kinds(await getNotifications(context))).not.toContain('REQUIRED_DOCUMENTS_READY');
+    await uploadToField(context, 'borrower', licence.id);
+
+    const notifications = await getNotifications(context);
+    expect(kinds(notifications)).toContain('REQUIRED_DOCUMENTS_READY');
+    const messages = notifications.items.map((item) => item.message);
+    expect(messages).toContain('John Smith uploaded id.pdf (Driving licence).');
+  });
+
+  it('allows 20 files per field', async () => {
+    const context = await setup();
+    const [id, licence] = await makeFields(context, TWO_FIELDS);
+    for (let count = 0; count < 20; count++) await uploadToField(context, 'broker', id.id);
+
+    const full = await startFieldUpload(context, 'broker', id.id);
+    expect(full.body.error.code).toBe('too_many_documents');
+    await startFieldUpload(context, 'broker', licence.id).expect(201);
+    await startUpload(context, 'broker', 'OTHER').expect(201);
+  });
+
+  it("rejects another case's field and changes nothing", async () => {
+    const context = await setup();
+    await upload(context, 'borrower', 'CONSENT');
+    const [own] = await makeFields(context, [{ label: 'ID', required: true }]);
+    const otherCase = await context.extract.createCase({ caseName: 'Other', noOfApplicant: 1 });
+    await context.documents.replaceRequests(
+      otherCase.caseId,
+      [],
+      [{ label: 'Secret', required: true }],
+    );
+    const [foreign] = await context.documents.listCustomRequests(otherCase.caseId);
+
+    const saved = await saveFields(context, [foreign], [{ type: 'NET_WORTH', required: true }]);
+    const borrower = await startFieldUpload(context, 'borrower', foreign.id);
+    const broker = await startFieldUpload(context, 'broker', foreign.id);
+
+    expect(saved.status).toBe(400);
+    expect(borrower.status).toBe(403);
+    expect(borrower.body.error.code).toBe('type_not_requested');
+    expect(broker.status).toBe(400);
+    const body = (await getDocuments(context)).body;
+    expect(body.customRequests).toEqual([own]);
+    expect(body.requests[0]).toEqual({ type: 'APPLICATION', required: true });
+    expect(await context.documents.listCustomRequests(otherCase.caseId)).toEqual([foreign]);
+  });
+
+  it('checks the fields and their type', async () => {
+    const context = await setup();
+    const tooMany = [];
+    for (let count = 0; count < 21; count++) {
+      tooMany.push({ label: `Field ${count}`, required: false });
+    }
+    const repeated = [
+      { label: 'ID', required: true },
+      { label: ' id ', required: false },
+    ];
+
+    await saveFields(context, repeated).expect(400);
+    await saveFields(context, [{ label: '  ', required: true }]).expect(400);
+    await saveFields(context, [{ label: 'x'.repeat(81), required: true }]).expect(400);
+    await saveFields(context, tooMany).expect(400);
+    const [id] = await makeFields(context, [{ label: 'ID', required: true }]);
+    await startFieldUpload(context, 'broker', id.id, 'APPLICATION').expect(400);
   });
 });
 

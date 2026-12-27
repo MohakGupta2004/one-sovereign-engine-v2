@@ -552,6 +552,11 @@ describe('emails after signing', () => {
       { type: 'BUILDER_BIO', required: true },
       { type: 'ANNUAL_INCOME', required: true },
     ]);
+    await context.documents.replaceRequests(
+      context.caseId,
+      await context.documents.listRequests(context.caseId),
+      [{ label: '<b>ID</b>', required: true }],
+    );
     await sign(context, await signBody(context));
     const page = await request(context.app)
       .get(`/api/v1/borrower/cases/${context.caseId}/documents`)
@@ -561,6 +566,7 @@ describe('emails after signing', () => {
     expect(page.body.requests.map((item: { type: string }) => item.type)).toEqual([
       'NET_WORTH',
       'ANNUAL_INCOME',
+      'OTHER',
     ]);
     const lines = context.mailer.sent
       .at(-1)!
@@ -568,8 +574,11 @@ describe('emails after signing', () => {
       .filter((line) => line.startsWith('- '));
     expect(lines).toEqual([
       '- T1 or Notice of Assessment (Required)',
+      '- <b>ID</b> (Required)',
       '- Net worth statement (If you have it)',
+      '- Other documents (If you have it)',
     ]);
+    expect(context.mailer.sent.at(-1)!.html).toContain('&lt;b&gt;ID&lt;/b&gt;');
   });
 
   it('still signs when the list of documents cannot be emailed', async () => {

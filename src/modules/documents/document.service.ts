@@ -4,7 +4,13 @@ import type { DocumentStorage } from '../../storage/document-storage';
 import { caseNotFound } from '../extract/extract.errors';
 import { unsupportedFile } from '../extract/extractors/base.extractor';
 import { getTemplate } from '../summary/template';
-import { DOCUMENT_LABELS, type RequestItem, defaultRequests } from './document-types';
+import {
+  type CustomRequest,
+  type CustomRequestInput,
+  DOCUMENT_LABELS,
+  type RequestItem,
+  defaultRequests,
+} from './document-types';
 import {
   consentLocked,
   consentRequired,
@@ -15,6 +21,7 @@ import {
   storageUnavailable,
   tooManyDocuments,
   typeNotRequested,
+  unknownCustomRequest,
   uploadMissing,
 } from './documents.errors';
 import type { CaseInfo, DocumentRepository } from './documents.repository';
@@ -22,7 +29,7 @@ import type { CreateDocumentData } from './documents.schemas';
 import type { PipelineService } from './pipeline.service';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_DOCUMENTS_PER_TYPE = 20;
+const MAX_DOCUMENTS_PER_FIELD = 20;
 
 const EXTENSIONS: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -40,6 +47,7 @@ function toCaseDocument(row: Document) {
     sizeBytes: row.sizeBytes,
     uploadedBy: row.uploadedBy,
     uploadedAt: row.uploadedAt,
+    customRequestId: row.customRequestId,
   };
 }
 
@@ -57,10 +65,12 @@ function defaultRequestsFor(info: CaseInfo) {
 }
 
 // The broker's saved list without the documents the loan type no longer uses, or the default list.
+// Other documents are always asked for.
 export function currentRequests(info: CaseInfo, saved: RequestItem[]): RequestItem[] {
   const defaults = defaultRequestsFor(info);
   const usable = saved.filter((request) => isRequested(defaults, request.type));
   if (usable.length === 0) return defaults;
+  if (!isRequested(usable, 'OTHER')) usable.push({ type: 'OTHER', required: false });
   return usable;
 }
 
@@ -68,10 +78,23 @@ function isRequested(requests: RequestItem[], type: string) {
   return requests.some((request) => request.type === type);
 }
 
-function hasAllRequired(requests: RequestItem[], documents: Document[]) {
+// A custom field's files are type OTHER, so both the type and the field have to match.
+function isInField(document: Document, type: Document['type'], customRequestId: string | null) {
+  return document.type === type && document.customRequestId === customRequestId;
+}
+
+function hasAllRequired(
+  requests: RequestItem[],
+  customRequests: CustomRequest[],
+  documents: Document[],
+) {
   for (const request of requests) {
     if (!request.required) continue;
-    if (!documents.some((document) => document.type === request.type)) return false;
+    if (!documents.some((document) => isInField(document, request.type, null))) return false;
+  }
+  for (const field of customRequests) {
+    if (!field.required) continue;
+    if (!documents.some((document) => isInField(document, 'OTHER', field.id))) return false;
   }
   return true;
 }
@@ -102,7 +125,11 @@ export class DocumentService {
     const consent = newestConsent(uploaded);
 
     let requests: RequestItem[] = [];
-    if (consent) requests = await this.getRequests(info);
+    let customRequests: CustomRequest[] = [];
+    if (consent) {
+      requests = await this.getRequests(info);
+      customRequests = await this.repository.listCustomRequests(caseId);
+    }
 
     const documents = [];
     for (const document of uploaded) {
@@ -116,6 +143,7 @@ export class DocumentService {
       consentUploaded: consent !== null,
       consent,
       requests,
+      customRequests,
       documents,
     };
   }
@@ -126,6 +154,7 @@ export class DocumentService {
     const running = this.pipelineService.isRunning(caseId);
     const uploaded = await this.repository.listUploaded(caseId);
     const saved = await this.repository.listRequests(caseId);
+    const customRequests = await this.repository.listCustomRequests(caseId);
     const steps = await this.pipelineService.getSteps(info, uploaded);
 
     return {
@@ -135,27 +164,41 @@ export class DocumentService {
       consent: newestConsent(uploaded),
       requests: currentRequests(info, saved),
       requestsSaved: saved.length > 0,
+      customRequests,
       documents: uploaded.map(toCaseDocument),
       steps,
       running,
     };
   }
 
-  async saveRequests(caseId: string, requests: RequestItem[]) {
+  async saveRequests(
+    caseId: string,
+    requests: RequestItem[],
+    customRequests?: CustomRequestInput[],
+  ) {
     await this.requireCase(caseId);
-    await this.repository.replaceRequests(caseId, requests);
+    const existing = await this.repository.listCustomRequests(caseId);
+    for (const field of customRequests ?? []) {
+      if (field.id && !existing.some((item) => item.id === field.id)) throw unknownCustomRequest();
+    }
+    await this.repository.replaceRequests(caseId, requests, customRequests);
     return this.repository.listRequests(caseId);
   }
 
   async createForBorrower(borrowerId: string, caseId: string, data: CreateDocumentData) {
     const info = await this.requireBorrowerCase(borrowerId, caseId);
-    if (data.type !== 'CONSENT') await this.checkBorrowerMayUpload(info, data.type);
+    if (data.type !== 'CONSENT') {
+      await this.checkBorrowerMayUpload(info, data.type, data.customRequestId ?? null);
+    }
     return this.createUpload(caseId, 'BORROWER', data);
   }
 
   async createForBroker(caseId: string, data: CreateDocumentData) {
     await this.requireCase(caseId);
     if (data.type === 'CONSENT') throw consentLocked();
+    if (data.customRequestId && !(await this.isCaseField(caseId, data.customRequestId))) {
+      throw unknownCustomRequest();
+    }
     return this.createUpload(caseId, 'BROKER', data);
   }
 
@@ -164,7 +207,9 @@ export class DocumentService {
     const document = await this.repository.findDocument(caseId, documentId);
     if (!document || document.uploadedBy !== 'BORROWER') throw documentNotFound();
     if (document.status === 'UPLOADED') return toCaseDocument(document);
-    if (document.type !== 'CONSENT') await this.checkBorrowerMayUpload(info, document.type);
+    if (document.type !== 'CONSENT') {
+      await this.checkBorrowerMayUpload(info, document.type, document.customRequestId);
+    }
 
     const { row, firstTime } = await this.finishUpload(document);
     if (firstTime) await this.notifyUpload(info, row);
@@ -259,12 +304,24 @@ export class DocumentService {
     return info;
   }
 
-  private async checkBorrowerMayUpload(info: CaseInfo, type: Document['type']) {
+  private async isCaseField(caseId: string, customRequestId: string) {
+    const fields = await this.repository.listCustomRequests(caseId);
+    return fields.some((field) => field.id === customRequestId);
+  }
+
+  private async checkBorrowerMayUpload(
+    info: CaseInfo,
+    type: Document['type'],
+    customRequestId: string | null,
+  ) {
     const uploaded = await this.repository.listUploaded(info.caseId);
     if (!newestConsent(uploaded)) throw consentRequired();
 
     const requests = await this.getRequests(info);
     if (!isRequested(requests, type)) throw typeNotRequested();
+    if (customRequestId && !(await this.isCaseField(info.caseId, customRequestId))) {
+      throw typeNotRequested();
+    }
   }
 
   private async getRequests(info: CaseInfo): Promise<RequestItem[]> {
@@ -280,12 +337,17 @@ export class DocumentService {
   }
 
   // `exceptId`: the document being completed, which a repeated call may already have saved.
-  private async isTypeFull(caseId: string, type: Document['type'], exceptId?: string) {
+  private async isFieldFull(
+    caseId: string,
+    type: Document['type'],
+    customRequestId: string | null,
+    exceptId?: string,
+  ) {
     const uploaded = await this.repository.listUploaded(caseId);
     const others = uploaded.filter(
-      (document) => document.type === type && document.documentId !== exceptId,
+      (document) => isInField(document, type, customRequestId) && document.documentId !== exceptId,
     );
-    return others.length >= MAX_DOCUMENTS_PER_TYPE;
+    return others.length >= MAX_DOCUMENTS_PER_FIELD;
   }
 
   private async createUpload(caseId: string, uploadedBy: UploadedBy, data: CreateDocumentData) {
@@ -293,7 +355,8 @@ export class DocumentService {
     const extension = EXTENSIONS[data.mimeType];
     if (!extension) throw unsupportedFile(data.filename);
     if (data.sizeBytes > MAX_FILE_BYTES) throw fileTooLarge();
-    if (await this.isTypeFull(caseId, data.type)) throw tooManyDocuments();
+    const customRequestId = data.customRequestId ?? null;
+    if (await this.isFieldFull(caseId, data.type, customRequestId)) throw tooManyDocuments();
 
     const documentId = Bun.randomUUIDv7();
     const objectId = `cases/${caseId}/${documentId}.${extension}`;
@@ -314,7 +377,14 @@ export class DocumentService {
       problem = unsupportedFile(document.filename);
     } else if (object.sizeBytes > MAX_FILE_BYTES) {
       problem = fileTooLarge();
-    } else if (await this.isTypeFull(document.caseId, document.type, document.documentId)) {
+    } else if (
+      await this.isFieldFull(
+        document.caseId,
+        document.type,
+        document.customRequestId,
+        document.documentId,
+      )
+    ) {
       // Many uploads can be started before any of them completes.
       problem = tooManyDocuments();
     }
@@ -346,7 +416,10 @@ export class DocumentService {
       return;
     }
 
-    const label = DOCUMENT_LABELS[document.type];
+    const customRequests = await this.repository.listCustomRequests(info.caseId);
+    const field = customRequests.find((item) => item.id === document.customRequestId);
+    let label = DOCUMENT_LABELS[document.type];
+    if (field) label = field.label;
     const message = `${name} uploaded ${document.filename} (${label}).`;
     await this.repository.createNotification(info.caseId, 'DOCUMENT_UPLOADED', message);
 
@@ -355,8 +428,10 @@ export class DocumentService {
     const uploaded = await this.repository.listUploaded(info.caseId);
     const index = uploaded.findIndex((row) => row.documentId === document.documentId);
     const requests = await this.getRequests(info);
-    const completeBefore = hasAllRequired(requests, uploaded.slice(0, index));
-    const completeNow = hasAllRequired(requests, uploaded.slice(0, index + 1));
+    const before = uploaded.slice(0, index);
+    const upToNow = uploaded.slice(0, index + 1);
+    const completeBefore = hasAllRequired(requests, customRequests, before);
+    const completeNow = hasAllRequired(requests, customRequests, upToNow);
     if (!completeBefore && completeNow) {
       const ready = `All required documents are in for ${info.caseName}. Add the credit bureau and the appraisal next.`;
       await this.repository.createNotification(info.caseId, 'REQUIRED_DOCUMENTS_READY', ready);

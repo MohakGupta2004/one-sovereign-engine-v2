@@ -520,19 +520,25 @@ A new case named `caseName`, for the borrower, with one applicant. Null intake v
 
 `DocumentType`: `APPLICATION | CREDIT_BUREAU | ANNUAL_INCOME | NET_WORTH | APPRAISAL | PURCHASE_CONTRACT | MORTGAGE_STATEMENT | RENT_SCHEDULE | CONSTRUCTION_BUDGET | BUILDER_BIO | CONSENT | OTHER`.
 Offered per template: `PURCHASE_CONTRACT` only on a purchase; `MORTGAGE_STATEMENT` on refinances; `RENT_SCHEDULE` on PURCHASE and REFINANCE; `CONSTRUCTION_BUDGET` and `BUILDER_BIO` on construction. The new types are optional in the default request list.
-`CaseDocument`: `{ documentId, caseId, type, filename, mimeType, sizeBytes, uploadedBy: 'BORROWER' | 'BROKER', uploadedAt }`.
+`CaseDocument`: `{ documentId, caseId, type, filename, mimeType, sizeBytes, uploadedBy: 'BORROWER' | 'BROKER', uploadedAt, customRequestId: string | null }`.
+
+`CustomRequest`: `{ id, label, required }`, an upload field the broker named for one case. Its files have type `OTHER`
+(never read by AI) and `customRequestId` set to the field.
+`requests` always contains `OTHER` (added as optional when the saved list lacks it).
 
 ### Upload (both roles)
 
-1. `POST .../documents` `{ type, filename, mimeType, sizeBytes }` → `201 { documentId, uploadUrl }`
+1. `POST .../documents` `{ type, filename, mimeType, sizeBytes, customRequestId? }` → `201 { documentId, uploadUrl }`.
+   `customRequestId` only with type `OTHER`, and it must be a field of this case (broker: `400 unknown_custom_request`;
+   borrower: `403 type_not_requested`).
 2. `PUT uploadUrl` with the raw file and `Content-Type: <mimeType>` (goes straight to storage, no auth header). The URL lives 10 minutes.
 3. `POST .../documents/:documentId/complete` → `200 CaseDocument` (safe to repeat)
 
-PDF, PNG or JPEG, at most 20 MB and 20 per type. Errors: `404 document_not_found`, `400 unsupported_file`, `413 file_too_large`, `409 too_many_documents`, `409 upload_missing`, `503 storage_unavailable`.
+PDF, PNG or JPEG, at most 20 MB and 20 per type (each custom field has its own 20). Errors: `404 document_not_found`, `400 unsupported_file`, `413 file_too_large`, `409 too_many_documents`, `409 upload_missing`, `503 storage_unavailable`.
 
 ### Borrower token, under `/borrower/cases/:caseId`
 
-- `GET /documents` → `{ caseId, caseName, consentUploaded, consent, requests: [{ type, required }], documents }`. Without consent, `requests` and `documents` are empty.
+- `GET /documents` → `{ caseId, caseName, consentUploaded, consent, requests: [{ type, required }], customRequests: CustomRequest[], documents }` (`customRequests` oldest first). Without consent, `requests`, `customRequests` and `documents` are empty.
 - `POST /documents`, `POST /documents/:documentId/complete`
 
 Errors in this order: `404 case_not_found`, `403 not_approved`, then for anything but the consent form `403 consent_required`, `403 type_not_requested`.
@@ -542,7 +548,7 @@ Errors in this order: `404 case_not_found`, `403 not_approved`, then for anythin
 The borrower signs on the page: they tick each statement, type their name, draw or type a signature, and enter a code emailed
 to their `notificationEmail`. The server makes the signed PDF (saved as the case's `CONSENT` document), keeps a signing record that is
 never changed or deleted, and sends two emails to their `notificationEmail`: the signed copy with the PDF, then the documents to upload (the same list as
-`GET /documents`, required first) with a link to `BORROWER_APP_URL/cases/:caseId/documents`, so they can come back and upload.
+`GET /documents`, custom fields included, required first) with a link to `BORROWER_APP_URL/cases/:caseId/documents`, so they can come back and upload.
 Either email failing stops neither the other nor the signing; only the signed copy is recorded in `copies`. Signing needs email set up (`RESEND_API_KEY`, `EMAIL_FROM`).
 
 - `GET /consent` → `{ caseId, caseName, form, accountName, accountEmail, codeEmail, code, signed, uploaded }`.
@@ -567,7 +573,8 @@ Either email failing stops neither the other nor the signing; only the signed co
 
 ### Broker token, under `/cases/:caseId`
 
-- `GET /documents` → `{ caseId, borrower, decision, consent, requests, requestsSaved, documents, steps, running }`.
+- `GET /documents` → `{ caseId, borrower, decision, consent, requests, requestsSaved, customRequests, documents, steps, running }`.
+  `customRequests`: `CustomRequest[]`, oldest first.
   `borrower` here is only `{ firstName, lastName, email, notificationEmail }` or null: `email` is the login email,
   `notificationEmail` is where emails go.
   `steps`: `[{ type, status: 'RUNNING' | 'DONE' | 'FAILED' | null, error, errorCode, finishedAt, needsRun }]`.
@@ -576,11 +583,15 @@ Either email failing stops neither the other nor the signing; only the signed co
   - AI reading the document: `ai_request_rejected`, `ai_refused`, `ai_answer_incomplete`, `ai_answer_invalid`
   - Server: `file_not_loaded`, `server_restarted`, `unexpected_error`
   - Anything else is the code of the same error on the `/extract` routes (`applicant_count_mismatch`, `no_income_found`, `applicant_not_found`, ...).
-- `PUT /document-requests` `{ requests: [{ type, required }] }` → the saved list (no duplicates). Never `CONSENT`, `CREDIT_BUREAU` or
+- `PUT /document-requests` `{ requests: [{ type, required }], customRequests?: [{ id?, label, required }] }` → the saved `requests` list (no duplicates).
+  `customRequests`: with `id` = update that field, without = new field, existing fields not listed = deleted (their files
+  stay as plain `OTHER`). Left out = unchanged. At most 20; `label` is trimmed, 1-80 characters, unique ignoring case
+  (`400 invalid_body`). An `id` that is not a field of this case: `400 unknown_custom_request`, nothing changes. Read the
+  new ids from `GET /documents`. `requests` never has `CONSENT`, `CREDIT_BUREAU` or
   `APPRAISAL`: the broker gets the credit report (with the signed consent) and the appraisal and uploads them, so the borrower is
   not asked for them.
 - `POST /documents`, `POST /documents/:documentId/complete`
-- `PATCH /documents/:documentId` `{ type }` → moves it. `DELETE /documents/:documentId` → `204`.
+- `PATCH /documents/:documentId` `{ type }` → moves it, out of its custom field too (`customRequestId` becomes null). `DELETE /documents/:documentId` → `204`.
   `400 consent_locked` when the consent category is involved (deleting a consent is allowed; its signing record stays), `409 pipeline_running` while reading.
 - `GET /documents/:documentId/preview` → `{ url, mimeType, filename }`, valid 10 minutes.
 - `GET /consent` → `{ caseId, records }`, newest first, every signature ever made on the case (also after its document or the

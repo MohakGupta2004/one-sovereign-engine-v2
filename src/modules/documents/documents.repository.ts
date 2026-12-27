@@ -11,7 +11,8 @@ import type {
   UploadedBy,
 } from '../../generated/prisma/client';
 import { notificationEmailOf } from '../borrower/notification-email';
-import type { RequestItem } from './document-types';
+import type { CustomRequest, CustomRequestInput, RequestItem } from './document-types';
+import { unknownCustomRequest } from './documents.errors';
 
 // A case with what the document rules need to know about its borrower.
 export type CaseInfo = {
@@ -39,6 +40,7 @@ export type NewDocument = {
   mimeType: string;
   sizeBytes: number;
   uploadedBy: UploadedBy;
+  customRequestId?: string;
 };
 
 // caseName is null, like caseId, when the notification is not about a case.
@@ -57,11 +59,19 @@ export type DocumentRepository = {
   listObjectIds(caseId: string): Promise<string[]>;
   // True only for the call that changed the document from PENDING to UPLOADED.
   markUploaded(documentId: string, sizeBytes: number, mimeType: string): Promise<boolean>;
+  // Also takes the document out of its custom field.
   updateType(documentId: string, type: DocumentType): Promise<Document>;
   deleteDocument(documentId: string): Promise<void>;
 
   listRequests(caseId: string): Promise<RequestItem[]>;
-  replaceRequests(caseId: string, requests: RequestItem[]): Promise<void>;
+  // Oldest first.
+  listCustomRequests(caseId: string): Promise<CustomRequest[]>;
+  // customRequests left out = the custom fields stay as they are.
+  replaceRequests(
+    caseId: string,
+    requests: RequestItem[],
+    customRequests?: CustomRequestInput[],
+  ): Promise<void>;
 
   listSteps(caseId: string): Promise<PipelineStep[]>;
   saveStep(step: PipelineStep): Promise<void>;
@@ -141,7 +151,8 @@ export class PrismaDocumentRepository implements DocumentRepository {
   }
 
   updateType(documentId: string, type: DocumentType) {
-    return this.prisma.document.update({ where: { documentId }, data: { type } });
+    const data = { type, customRequestId: null };
+    return this.prisma.document.update({ where: { documentId }, data });
   }
 
   async deleteDocument(documentId: string) {
@@ -156,12 +167,46 @@ export class PrismaDocumentRepository implements DocumentRepository {
     return rows.map((row) => ({ type: row.type, required: row.required }));
   }
 
-  async replaceRequests(caseId: string, requests: RequestItem[]) {
+  async listCustomRequests(caseId: string) {
+    const rows = await this.prisma.customDocumentRequest.findMany({
+      where: { caseId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => ({ id: row.id, label: row.label, required: row.required }));
+  }
+
+  async replaceRequests(
+    caseId: string,
+    requests: RequestItem[],
+    customRequests?: CustomRequestInput[],
+  ) {
     const rows = requests.map((request) => ({ caseId, ...request }));
-    await this.prisma.$transaction([
-      this.prisma.documentRequest.deleteMany({ where: { caseId } }),
-      this.prisma.documentRequest.createMany({ data: rows }),
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.documentRequest.deleteMany({ where: { caseId } });
+      await tx.documentRequest.createMany({ data: rows });
+      if (!customRequests) return;
+
+      // Kept fields are updated, not recreated: their files are linked to the id.
+      const keptIds: string[] = [];
+      for (const field of customRequests) {
+        if (field.id) keptIds.push(field.id);
+      }
+      await tx.customDocumentRequest.deleteMany({ where: { caseId, id: { notIn: keptIds } } });
+
+      for (const field of customRequests) {
+        const data = { label: field.label, required: field.required };
+        if (field.id) {
+          const where = { id: field.id, caseId };
+          const updated = await tx.customDocumentRequest.updateMany({ where, data });
+          // Deleted by another save since it was checked. Throwing undoes this save.
+          if (updated.count !== 1) throw unknownCustomRequest();
+        } else {
+          // Made here, in list order, so that fields saved together keep that order.
+          const id = Bun.randomUUIDv7();
+          await tx.customDocumentRequest.create({ data: { ...data, id, caseId } });
+        }
+      }
+    });
   }
 
   listSteps(caseId: string) {

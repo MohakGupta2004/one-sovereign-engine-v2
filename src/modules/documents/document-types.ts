@@ -5,6 +5,10 @@ export type ExtractableType = Exclude<DocumentType, 'CONSENT' | 'OTHER'>;
 export type RequestableType = Exclude<DocumentType, 'CONSENT' | 'CREDIT_BUREAU' | 'APPRAISAL'>;
 
 export type RequestItem = { type: DocumentType; required: boolean };
+// An upload field the broker named. Its files are stored with type OTHER.
+export type CustomRequest = { id: string; label: string; required: boolean };
+// Without an id the field is new.
+export type CustomRequestInput = { id?: string; label: string; required: boolean };
 
 export const DOCUMENT_TYPES = [
   'APPLICATION',

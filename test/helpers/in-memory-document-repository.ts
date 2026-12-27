@@ -6,7 +6,11 @@ import type {
   NotificationKind,
   PipelineStep,
 } from '../../src/generated/prisma/client';
-import type { RequestItem } from '../../src/modules/documents/document-types';
+import type {
+  CustomRequest,
+  CustomRequestInput,
+  RequestItem,
+} from '../../src/modules/documents/document-types';
 import type {
   DocumentRepository,
   NewDocument,
@@ -21,6 +25,7 @@ export class InMemoryDocumentRepository implements DocumentRepository {
   private intakes = new Map<string, CaseIntake>();
   private documents: Document[] = [];
   private requests = new Map<string, RequestItem[]>();
+  private customRequests = new Map<string, CustomRequest[]>();
   private steps: PipelineStep[] = [];
   private notifications: NotificationRow[] = [];
 
@@ -67,7 +72,13 @@ export class InMemoryDocumentRepository implements DocumentRepository {
   }
 
   async createDocument(data: NewDocument) {
-    this.documents.push({ ...data, status: 'PENDING', createdAt: new Date(), uploadedAt: null });
+    this.documents.push({
+      ...data,
+      customRequestId: data.customRequestId ?? null,
+      status: 'PENDING',
+      createdAt: new Date(),
+      uploadedAt: null,
+    });
   }
 
   // Copies are returned, like a database: a row read earlier does not change later.
@@ -106,6 +117,7 @@ export class InMemoryDocumentRepository implements DocumentRepository {
     const row = this.documents.find((item) => item.documentId === documentId);
     if (!row) throw new Error(`no document ${documentId}`);
     row.type = type;
+    row.customRequestId = null;
     return { ...row };
   }
 
@@ -117,8 +129,38 @@ export class InMemoryDocumentRepository implements DocumentRepository {
     return this.requests.get(caseId) ?? [];
   }
 
-  async replaceRequests(caseId: string, requests: RequestItem[]) {
-    this.requests.set(caseId, requests);
+  async listCustomRequests(caseId: string) {
+    const fields = this.customRequests.get(caseId) ?? [];
+    return fields.map((field) => ({ ...field }));
+  }
+
+  async replaceRequests(
+    caseId: string,
+    requests: RequestItem[],
+    customRequests?: CustomRequestInput[],
+  ) {
+    this.requests.set(caseId, [...requests]);
+    if (!customRequests) return;
+
+    const before = this.customRequests.get(caseId) ?? [];
+    const after: CustomRequest[] = [];
+    // Kept fields stay in their old places, new ones go last: oldest first.
+    for (const field of before) {
+      const kept = customRequests.find((item) => item.id === field.id);
+      if (kept) {
+        after.push({ id: field.id, label: kept.label, required: kept.required });
+        continue;
+      }
+      // What the database does when a field is deleted.
+      for (const document of this.documents) {
+        if (document.customRequestId === field.id) document.customRequestId = null;
+      }
+    }
+    for (const field of customRequests) {
+      if (field.id) continue;
+      after.push({ id: Bun.randomUUIDv7(), label: field.label, required: field.required });
+    }
+    this.customRequests.set(caseId, after);
   }
 
   async listSteps(caseId: string) {
